@@ -8,6 +8,13 @@
       "when": 1798657772142,
       "tag": "0000_chubby_squadron_sinister",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1798662608628,
+      "tag": "0001_open_millenium_guard",
+      "breakpoints": true
     }
   ]
 }

@@ -6,3 +6,5 @@ export const players = pgTable('players', {
   gamesPlayed: integer('games_played').notNull(),
   gamesSurvived: integer('games_survived').notNull()
 });
+
+export * from './auth-schema';

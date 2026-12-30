@@ -2,12 +2,17 @@
 
 import { eq, sql } from 'drizzle-orm';
 
+import { auth } from '@/lib/auth';
 import { db } from '@/db';
+import { headers } from 'next/headers';
 import { players } from '@/db/schema';
 import { z } from 'zod';
 
+// Browser ids are UUIDs and account ids are not, so a browser id can never name an account's row.
+const BrowserId = z.uuid();
+
 const ScoreSchema = z.object({
-  playerId: z.string().min(1).max(64),
+  playerId: BrowserId,
   gamesPlayed: z.number().int().min(0),
   gamesSurvived: z.number().int().min(0)
 });
@@ -56,7 +61,12 @@ function generateSciFiName() {
   return `${getRandomElement(titles)} ${getRandomElement(prefixes)}${getRandomElement(suffixes)}`;
 }
 
-export async function getPlayer(playerId: string) {
+async function getUserId() {
+  const session = await auth.api.getSession({ headers: await headers() });
+  return session?.user.id;
+}
+
+async function findPlayer(playerId: string) {
   const [player] = await db
     .select()
     .from(players)
@@ -65,12 +75,21 @@ export async function getPlayer(playerId: string) {
   return player ?? null;
 }
 
+export async function getPlayer(browserId: string) {
+  const browserPlayer = () => findPlayer(BrowserId.parse(browserId));
+  const userId = await getUserId();
+  if (!userId) return browserPlayer();
+
+  return (await findPlayer(userId)) ?? browserPlayer();
+}
+
 export async function updateScore(input: z.infer<typeof ScoreSchema>) {
   const score = ScoreSchema.parse(input);
+  const playerId = (await getUserId()) ?? score.playerId;
 
   await db
     .insert(players)
-    .values({ ...score, name: generateSciFiName() })
+    .values({ ...score, playerId, name: generateSciFiName() })
     .onConflictDoUpdate({
       target: players.playerId,
       set: {

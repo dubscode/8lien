@@ -21,6 +21,7 @@ import {
   useSyncExternalStore
 } from 'react';
 
+import { Account } from './account';
 import { ArcadeButton } from './arcade-button';
 import { Button } from '../ui/button';
 import { CharacterSelect } from './character-select';
@@ -255,6 +256,7 @@ export function GameBoard() {
           onClick={() => handleResetScores()}
         />
       </div>
+      <Account />
       <div className='flex max-h-full w-full max-w-full flex-1 items-center justify-center overflow-auto'>
         {!gameOver && !gameWon && (
           <div className='mt-1'>
