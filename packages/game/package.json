@@ -1,0 +1,26 @@
+{
+  "name": "@8lien/game",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./save": "./src/save.ts"
+  },
+  "scripts": {
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "effect": "^4.2.2",
+    "three": "^0.188.0",
+    "xstate": "^5.33.5"
+  },
+  "devDependencies": {
+    "@types/three": "^0.188.0",
+    "eslint": "^9.39.5",
+    "eslint-config-prettier": "^10.2.0",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.79.0"
+  }
+}

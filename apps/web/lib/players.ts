@@ -1,20 +1,22 @@
 'use server';
 
+import { Effect, Schema } from 'effect';
 import { eq, sql } from 'drizzle-orm';
 
-import { auth } from '@8lien/auth';
-import { db } from '@8lien/db';
-import { headers } from 'next/headers';
+import { Database } from '@8lien/db';
+import { currentUser } from '@/lib/session';
 import { players } from '@8lien/db/schema';
-import { z } from 'zod';
+import { runtime } from '@/lib/runtime';
 
 // Browser ids are UUIDs and account ids are not, so a browser id can never name an account's row.
-const BrowserId = z.uuid();
+const BrowserId = Schema.String.check(Schema.isUUID());
 
-const ScoreSchema = z.object({
+const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+
+const Score = Schema.Struct({
   playerId: BrowserId,
-  gamesPlayed: z.number().int().min(0),
-  gamesSurvived: z.number().int().min(0)
+  gamesPlayed: Count,
+  gamesSurvived: Count
 });
 
 function generateSciFiName() {
@@ -61,41 +63,47 @@ function generateSciFiName() {
   return `${getRandomElement(titles)} ${getRandomElement(prefixes)}${getRandomElement(suffixes)}`;
 }
 
-async function getUserId() {
-  const session = await auth.api.getSession({ headers: await headers() });
-  return session?.user.id;
-}
+const userId = Effect.map(currentUser, (user) => user?.id);
 
-async function findPlayer(playerId: string) {
-  const [player] = await db
-    .select()
-    .from(players)
-    .where(eq(players.playerId, playerId));
-
+const findPlayer = Effect.fn('findPlayer')(function* (playerId: string) {
+  const database = yield* Database;
+  const [player] = yield* database.query((db) =>
+    db.select().from(players).where(eq(players.playerId, playerId))
+  );
   return player ?? null;
-}
+});
+
+const getPlayerEffect = Effect.fn('getPlayer')(function* (input: string) {
+  const browserId = yield* Schema.decodeUnknownEffect(BrowserId)(input);
+  const accountId = yield* userId;
+  const accountPlayer = accountId ? yield* findPlayer(accountId) : null;
+  return accountPlayer ?? (yield* findPlayer(browserId));
+});
+
+const updateScoreEffect = Effect.fn('updateScore')(function* (input: unknown) {
+  const score = yield* Schema.decodeUnknownEffect(Score)(input);
+  const playerId = (yield* userId) ?? score.playerId;
+  const database = yield* Database;
+
+  yield* database.query((db) =>
+    db
+      .insert(players)
+      .values({ ...score, playerId, name: generateSciFiName() })
+      .onConflictDoUpdate({
+        target: players.playerId,
+        set: {
+          gamesPlayed: score.gamesPlayed,
+          gamesSurvived: score.gamesSurvived,
+          name: sql`coalesce(${players.name}, excluded.name)`
+        }
+      })
+  );
+});
 
 export async function getPlayer(browserId: string) {
-  const browserPlayer = () => findPlayer(BrowserId.parse(browserId));
-  const userId = await getUserId();
-  if (!userId) return browserPlayer();
-
-  return (await findPlayer(userId)) ?? browserPlayer();
+  return runtime.runPromise(getPlayerEffect(browserId));
 }
 
-export async function updateScore(input: z.infer<typeof ScoreSchema>) {
-  const score = ScoreSchema.parse(input);
-  const playerId = (await getUserId()) ?? score.playerId;
-
-  await db
-    .insert(players)
-    .values({ ...score, playerId, name: generateSciFiName() })
-    .onConflictDoUpdate({
-      target: players.playerId,
-      set: {
-        gamesPlayed: score.gamesPlayed,
-        gamesSurvived: score.gamesSurvived,
-        name: sql`coalesce(${players.name}, excluded.name)`
-      }
-    });
+export async function updateScore(input: typeof Score.Type) {
+  return runtime.runPromise(updateScoreEffect(input));
 }

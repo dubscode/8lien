@@ -29,7 +29,13 @@ function GoogleMark() {
   );
 }
 
-export function Account() {
+export function Account({
+  callbackURL,
+  className = 'mt-3 w-full pr-12'
+}: {
+  callbackURL?: string;
+  className?: string;
+}) {
   const { data: session, isPending } = authClient.useSession();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -37,7 +43,10 @@ export function Account() {
   const signIn = async () => {
     setBusy(true);
     setFailed(false);
-    const { error } = await authClient.signIn.social({ provider: 'google' });
+    const { error } = await authClient.signIn.social({
+      provider: 'google',
+      callbackURL
+    });
     if (error) {
       setBusy(false);
       setFailed(true);
@@ -51,7 +60,9 @@ export function Account() {
   };
 
   return (
-    <div className='font-pixel mt-3 flex min-h-9 w-full flex-wrap items-center justify-center gap-x-3 gap-y-2 pr-12 text-[10px]'>
+    <div
+      className={`font-pixel flex min-h-9 flex-wrap items-center justify-center gap-x-3 gap-y-2 text-[10px] ${className}`}
+    >
       {isPending ? null : session ? (
         <>
           <p className='max-w-[55vw] truncate text-gray-400'>

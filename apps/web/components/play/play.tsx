@@ -1,0 +1,106 @@
+'use client';
+
+import { Session, flowMachine } from '@8lien/game';
+import { clearGame, loadGame, saveGame } from '@/lib/save-store';
+import { useCallback, useEffect, useState } from 'react';
+import { enemySprites } from '@/lib/enemy-sprites';
+
+import { Hud } from './hud';
+import { Screens } from './screens';
+import { TouchControls } from './touch-controls';
+import { fromPromise } from 'xstate';
+import { useMachine } from '@xstate/react';
+
+const accountFlow = flowMachine.provide({
+  actors: {
+    loadSave: fromPromise(loadGame),
+    writeSave: fromPromise(({ input }) => saveGame(input)),
+    clearSave: fromPromise(clearGame)
+  }
+});
+
+export function Play({ playerName }: { playerName: string }) {
+  const [session, setSession] = useState<Session | null>(null);
+  const [state, send] = useMachine(accountFlow);
+
+  const mount = useCallback(
+    (canvas: HTMLCanvasElement) => {
+      const created = new Session(canvas, enemySprites, (event) => {
+        const save = created.save();
+        if (event.type === 'died') send({ type: 'DIED' });
+        else if (save) {
+          send({ type: event.type === 'exit' ? 'EXIT' : 'SAVE', save });
+        }
+      });
+      setSession(created);
+      return () => created.dispose();
+    },
+    [send]
+  );
+
+  const playing = state.matches({ screen: 'playing' });
+  const active = state.matches({ screen: { playing: 'active' } });
+  const { level, carried, restore } = state.context;
+
+  // Entering the playing screen starts its level; a level that was not restored is saved at once.
+  useEffect(() => {
+    if (!session || !playing) return;
+    session.start(level, carried, restore);
+    const save = session.save();
+    if (!restore && save) send({ type: 'SAVE', save, quiet: true });
+  }, [session, playing, level, carried, restore, send]);
+
+  useEffect(() => {
+    session?.setRunning(active);
+  }, [session, active]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.code === 'Escape' || event.code === 'KeyP') {
+        send({ type: 'PAUSE' });
+      } else if (event.code === 'Tab' || event.code === 'KeyI') {
+        event.preventDefault();
+        send({ type: 'PACK' });
+      } else if (event.code === 'KeyM') {
+        send({ type: 'MAP' });
+      }
+    };
+    // The browser takes Escape to release the mouse, so a lost lock is the pause key.
+    const onLock = () => {
+      if (!document.pointerLockElement && active) send({ type: 'PAUSE' });
+    };
+    window.addEventListener('keydown', onKey);
+    document.addEventListener('pointerlockchange', onLock);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      document.removeEventListener('pointerlockchange', onLock);
+    };
+  }, [active, send]);
+
+  return (
+    <div className='relative h-dvh w-full touch-none overflow-hidden bg-black select-none'>
+      <canvas
+        ref={mount}
+        className='pixel-art absolute inset-0 h-full w-full'
+        aria-label='Game view'
+      />
+      {session && playing && (
+        <Hud session={session} notice={state.context.notice} />
+      )}
+      {session && active && (
+        <TouchControls
+          session={session}
+          onPack={() => send({ type: 'PACK' })}
+          onMap={() => send({ type: 'MAP' })}
+          onPause={() => send({ type: 'PAUSE' })}
+        />
+      )}
+      <Screens
+        state={state}
+        send={send}
+        session={session}
+        playerName={playerName}
+      />
+    </div>
+  );
+}
