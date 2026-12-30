@@ -1,3 +1,4 @@
+import { Effect } from 'effect';
 import { SoundName } from './world';
 
 // [wave, start Hz, end Hz, seconds, volume]
@@ -24,25 +25,26 @@ const VOICES: Record<
 export class Sounds {
   private context: AudioContext | null = null;
 
-  play(name: SoundName) {
-    this.context ??= new AudioContext();
-    const context = this.context;
-    const [wave, from, to, seconds, volume] = VOICES[name];
-    const now = context.currentTime;
-    const oscillator = context.createOscillator();
-    const gain = context.createGain();
+  readonly play = (name: SoundName) =>
+    Effect.sync(() => {
+      this.context ??= new AudioContext();
+      const context = this.context;
+      const [wave, from, to, seconds, volume] = VOICES[name];
+      const now = context.currentTime;
+      const oscillator = context.createOscillator();
+      const gain = context.createGain();
 
-    oscillator.type = wave;
-    oscillator.frequency.setValueAtTime(from, now);
-    oscillator.frequency.exponentialRampToValueAtTime(to, now + seconds);
-    gain.gain.setValueAtTime(volume, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + seconds);
-    oscillator.connect(gain).connect(context.destination);
-    oscillator.start(now);
-    oscillator.stop(now + seconds);
-  }
+      oscillator.type = wave;
+      oscillator.frequency.setValueAtTime(from, now);
+      oscillator.frequency.exponentialRampToValueAtTime(to, now + seconds);
+      gain.gain.setValueAtTime(volume, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + seconds);
+      oscillator.connect(gain).connect(context.destination);
+      oscillator.start(now);
+      oscillator.stop(now + seconds);
+    });
 
-  dispose() {
-    void this.context?.close();
-  }
+  readonly dispose = Effect.promise(
+    async () => void (await this.context?.close())
+  );
 }

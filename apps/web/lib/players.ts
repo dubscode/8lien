@@ -1,6 +1,6 @@
 'use server';
 
-import { Effect, Schema } from 'effect';
+import { Effect, Random, Schema } from 'effect';
 import { eq, sql } from 'drizzle-orm';
 
 import { Database } from '@8lien/db';
@@ -57,10 +57,12 @@ function generateSciFiName() {
     'Cook'
   ];
 
-  const getRandomElement = (array: string[]) =>
-    array[Math.floor(Math.random() * array.length)];
-
-  return `${getRandomElement(titles)} ${getRandomElement(prefixes)}${getRandomElement(suffixes)}`;
+  return Effect.gen(function* () {
+    const [title] = yield* Random.shuffle(titles);
+    const [prefix] = yield* Random.shuffle(prefixes);
+    const [suffix] = yield* Random.shuffle(suffixes);
+    return `${title} ${prefix}${suffix}`;
+  });
 }
 
 const userId = Effect.map(currentUser, (user) => user?.id);
@@ -84,11 +86,12 @@ const updateScoreEffect = Effect.fn('updateScore')(function* (input: unknown) {
   const score = yield* Schema.decodeUnknownEffect(Score)(input);
   const playerId = (yield* userId) ?? score.playerId;
   const database = yield* Database;
+  const name = yield* generateSciFiName();
 
   yield* database.query((db) =>
     db
       .insert(players)
-      .values({ ...score, playerId, name: generateSciFiName() })
+      .values({ ...score, playerId, name })
       .onConflictDoUpdate({
         target: players.playerId,
         set: {

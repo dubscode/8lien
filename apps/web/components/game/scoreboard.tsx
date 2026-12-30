@@ -1,7 +1,8 @@
 'use client';
 
 import { Crosshair, Skull, Target } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { setup } from 'xstate';
+import { useMachine } from '@xstate/react';
 
 import { Press_Start_2P } from 'next/font/google';
 
@@ -9,6 +10,16 @@ const pressStart2P = Press_Start_2P({
   weight: '400',
   subsets: ['latin'],
   display: 'swap'
+});
+
+// The numbers pulse: one second glowing, one second plain.
+const glowMachine = setup({}).createMachine({
+  id: 'glow',
+  initial: 'glowing',
+  states: {
+    glowing: { after: { 1000: 'plain' } },
+    plain: { after: { 1000: 'glowing' } }
+  }
 });
 
 interface ScoreboardProps {
@@ -24,14 +35,8 @@ export function Scoreboard({
   difficulty = 'medium',
   cellSize = 40
 }: ScoreboardProps) {
-  const [glowEffect, setGlowEffect] = useState(true);
-
-  useEffect(() => {
-    const interval = setInterval(() => {
-      setGlowEffect((prev) => !prev);
-    }, 1000);
-    return () => clearInterval(interval);
-  }, []);
+  const [glow] = useMachine(glowMachine);
+  const glowEffect = glow.matches('glowing');
 
   const getDifficultyIcon = () => {
     switch (difficulty) {

@@ -1,7 +1,61 @@
 'use client';
 
+import { Effect, Schema } from 'effect';
+import { fromPromise, setup } from 'xstate';
 import { authClient } from '@8lien/auth/client';
-import { useState } from 'react';
+import { useMachine } from '@xstate/react';
+
+class SignInError extends Schema.TaggedError<SignInError>()('SignInError', {
+  message: Schema.String
+}) {}
+
+const signIn = Effect.fn('signIn')(function* (callbackURL?: string) {
+  const { error } = yield* Effect.promise(() =>
+    authClient.signIn.social({ provider: 'google', callbackURL })
+  );
+  if (error) {
+    return yield* new SignInError({ message: error.message ?? 'unknown' });
+  }
+});
+
+const signOut = Effect.promise(() => authClient.signOut()).pipe(
+  Effect.andThen(Effect.sync(() => window.location.reload()))
+);
+
+// Signing in hands the page to Google, so `leaving` only ends when the page does.
+const accountMachine = setup({
+  types: {
+    input: {} as { callbackURL?: string },
+    context: {} as { callbackURL?: string },
+    events: {} as { type: 'SIGN_IN' } | { type: 'SIGN_OUT' }
+  },
+  actors: {
+    signIn: fromPromise<void, string | undefined>(({ input }) =>
+      Effect.runPromise(signIn(input))
+    ),
+    signOut: fromPromise(() => Effect.runPromise(signOut))
+  }
+}).createMachine({
+  id: 'account',
+  context: ({ input }) => input,
+  initial: 'idle',
+  states: {
+    idle: { on: { SIGN_IN: 'signingIn', SIGN_OUT: 'signingOut' } },
+    failed: { on: { SIGN_IN: 'signingIn', SIGN_OUT: 'signingOut' } },
+    signingIn: {
+      invoke: {
+        src: 'signIn',
+        input: ({ context }) => context.callbackURL,
+        onDone: 'leaving',
+        onError: 'failed'
+      }
+    },
+    signingOut: {
+      invoke: { src: 'signOut', onDone: 'leaving', onError: 'idle' }
+    },
+    leaving: {}
+  }
+});
 
 const buttonClass =
   'flex h-9 items-center gap-2 border-2 border-primary/50 bg-black px-3 text-white transition-colors hover:border-primary hover:bg-primary/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:opacity-60';
@@ -37,27 +91,9 @@ export function Account({
   className?: string;
 }) {
   const { data: session, isPending } = authClient.useSession();
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
-
-  const signIn = async () => {
-    setBusy(true);
-    setFailed(false);
-    const { error } = await authClient.signIn.social({
-      provider: 'google',
-      callbackURL
-    });
-    if (error) {
-      setBusy(false);
-      setFailed(true);
-    }
-  };
-
-  const signOut = async () => {
-    setBusy(true);
-    await authClient.signOut();
-    window.location.reload();
-  };
+  const [state, send] = useMachine(accountMachine, { input: { callbackURL } });
+  const failed = state.matches('failed');
+  const busy = !failed && !state.matches('idle');
 
   return (
     <div
@@ -68,12 +104,20 @@ export function Account({
           <p className='max-w-[55vw] truncate text-gray-400'>
             Player <span className='text-green-500'>{session.user.name}</span>
           </p>
-          <button className={buttonClass} onClick={signOut} disabled={busy}>
+          <button
+            className={buttonClass}
+            onClick={() => send({ type: 'SIGN_OUT' })}
+            disabled={busy}
+          >
             Sign out
           </button>
         </>
       ) : (
-        <button className={buttonClass} onClick={signIn} disabled={busy}>
+        <button
+          className={buttonClass}
+          onClick={() => send({ type: 'SIGN_IN' })}
+          disabled={busy}
+        >
           <GoogleMark />
           {busy ? 'Opening Google...' : 'Sign in with Google'}
         </button>

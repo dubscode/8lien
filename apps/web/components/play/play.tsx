@@ -2,7 +2,7 @@
 
 import { Session, flowMachine } from '@8lien/game';
 import { clearGame, loadGame, saveGame } from '@/lib/save-store';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect } from 'react';
 import { enemySprites } from '@/lib/enemy-sprites';
 
 import { Hud } from './hud';
@@ -20,8 +20,8 @@ const accountFlow = flowMachine.provide({
 });
 
 export function Play({ playerName }: { playerName: string }) {
-  const [session, setSession] = useState<Session | null>(null);
   const [state, send] = useMachine(accountFlow);
+  const { session } = state.context;
 
   const mount = useCallback(
     (canvas: HTMLCanvasElement) => {
@@ -32,8 +32,11 @@ export function Play({ playerName }: { playerName: string }) {
           send({ type: event.type === 'exit' ? 'EXIT' : 'SAVE', save });
         }
       });
-      setSession(created);
-      return () => created.dispose();
+      send({ type: 'MOUNT', session: created });
+      return () => {
+        send({ type: 'UNMOUNT' });
+        created.dispose();
+      };
     },
     [send]
   );

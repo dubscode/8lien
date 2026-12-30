@@ -1,4 +1,5 @@
 import { CellType, Difficulty, Sprites } from '@/lib/types';
+import { Effect, Random } from 'effect';
 
 import airlock from '@/assets/airlock.webp';
 import android from '@/assets/droid.png';
@@ -25,149 +26,126 @@ export const sprites: Sprites = {
   xenomorph: xeno.src
 };
 
-export function generateMaze(
+const NEIGHBORS = [
+  [0, -1],
+  [0, 1],
+  [-1, 0],
+  [1, 0]
+];
+
+const SETTINGS: Record<
+  Difficulty,
+  { deadEndChance: number; pathWidenChance: number }
+> = {
+  easy: { deadEndChance: 0.1, pathWidenChance: 0.3 },
+  medium: { deadEndChance: 0.3, pathWidenChance: 0.1 },
+  hard: { deadEndChance: 0.5, pathWidenChance: 0.0 }
+};
+
+const isInBounds = (size: number, x: number, y: number) =>
+  x > 0 && x < size - 1 && y > 0 && y < size - 1;
+
+const carvePath: (
+  maze: CellType[][],
+  x: number,
+  y: number
+) => Effect.Effect<void> = Effect.fnUntraced(function* (maze, x, y) {
+  maze[y][x] = 'empty';
+
+  const directions = yield* Random.shuffle(
+    NEIGHBORS.map(([dx, dy]) => [dx * 2, dy * 2])
+  );
+
+  for (const [dx, dy] of directions) {
+    const nx = x + dx;
+    const ny = y + dy;
+
+    if (isInBounds(maze.length, nx, ny) && maze[ny][nx] === 'wall') {
+      maze[y + dy / 2][x + dx / 2] = 'empty'; // Clear the wall in between
+      maze[ny][nx] = 'empty';
+      yield* carvePath(maze, nx, ny);
+    }
+  }
+});
+
+const carveMaze = Effect.fnUntraced(function* (
   size: number,
   difficulty: Difficulty
-): CellType[][] {
-  const difficultySettings = {
-    easy: { deadEndChance: 0.1, pathWidenChance: 0.3 },
-    medium: { deadEndChance: 0.3, pathWidenChance: 0.1 },
-    hard: { deadEndChance: 0.5, pathWidenChance: 0.0 }
-  };
+) {
+  const { deadEndChance, pathWidenChance } = SETTINGS[difficulty];
+  const maze: CellType[][] = Array(size)
+    .fill(null)
+    .map(() => Array(size).fill('wall'));
 
-  const { deadEndChance, pathWidenChance } = difficultySettings[difficulty];
+  yield* carvePath(maze, 1, 1);
 
-  function isInBounds(x: number, y: number): boolean {
-    return x > 0 && x < size - 1 && y > 0 && y < size - 1;
-  }
-
-  function carvePath(maze: CellType[][], x: number, y: number) {
-    maze[y][x] = 'empty';
-
-    const directions = [
-      [0, -2], // Up
-      [0, 2], // Down
-      [-2, 0], // Left
-      [2, 0] // Right
-    ].sort(() => Math.random() - 0.5); // Shuffle directions
-
-    for (const [dx, dy] of directions) {
-      const nx = x + dx;
-      const ny = y + dy;
-
-      if (isInBounds(nx, ny) && maze[ny][nx] === 'wall') {
-        maze[y + dy / 2][x + dx / 2] = 'empty'; // Clear the wall in between
-        maze[ny][nx] = 'empty';
-        carvePath(maze, nx, ny);
+  // Add dead ends for complexity
+  for (let y = 1; y < size - 1; y++) {
+    for (let x = 1; x < size - 1; x++) {
+      if (maze[y][x] === 'empty' && (yield* Random.next) < deadEndChance) {
+        const open = NEIGHBORS.find(
+          ([dx, dy]) =>
+            isInBounds(size, x + dx, y + dy) && maze[y + dy][x + dx] === 'wall'
+        );
+        if (open) maze[y + open[1]][x + open[0]] = 'empty';
       }
     }
   }
 
-  function generateAndValidateMaze(): CellType[][] {
-    // Initialize the maze with all walls
-    const maze: CellType[][] = Array(size)
-      .fill(null)
-      .map(() => Array(size).fill('wall'));
-
-    // Start carving from the top-left corner
-    carvePath(maze, 1, 1);
-
-    // Add dead ends for complexity
+  // Widen paths for easier difficulties
+  if (difficulty === 'easy') {
     for (let y = 1; y < size - 1; y++) {
       for (let x = 1; x < size - 1; x++) {
-        if (maze[y][x] === 'empty' && Math.random() < deadEndChance) {
-          const directions = [
-            [0, -1],
-            [0, 1],
-            [-1, 0],
-            [1, 0]
-          ];
-          for (const [dx, dy] of directions) {
-            const nx = x + dx;
-            const ny = y + dy;
-            if (isInBounds(nx, ny) && maze[ny][nx] === 'wall') {
-              maze[ny][nx] = 'empty';
-              break;
+        if (maze[y][x] === 'empty' && (yield* Random.next) < pathWidenChance) {
+          for (const [dx, dy] of NEIGHBORS) {
+            if (
+              isInBounds(size, x + dx, y + dy) &&
+              maze[y + dy][x + dx] === 'wall'
+            ) {
+              maze[y + dy][x + dx] = 'empty';
             }
           }
         }
       }
     }
-
-    // Widen paths for easier difficulties
-    if (difficulty === 'easy') {
-      for (let y = 1; y < size - 1; y++) {
-        for (let x = 1; x < size - 1; x++) {
-          if (maze[y][x] === 'empty' && Math.random() < pathWidenChance) {
-            const directions = [
-              [0, -1],
-              [0, 1],
-              [-1, 0],
-              [1, 0]
-            ];
-            for (const [dx, dy] of directions) {
-              const nx = x + dx;
-              const ny = y + dy;
-              if (isInBounds(nx, ny) && maze[ny][nx] === 'wall') {
-                maze[ny][nx] = 'empty';
-              }
-            }
-          }
-        }
-      }
-    }
-
-    // Ensure the airlock is placed at the bottom-right corner
-    maze[size - 2][size - 2] = 'airlock';
-
-    return maze;
   }
 
-  function isSolvable(
-    maze: CellType[][],
-    startX: number,
-    startY: number,
-    goalX: number,
-    goalY: number
-  ): boolean {
-    const queue: [number, number][] = [[startX, startY]];
-    const visited: boolean[][] = Array(size)
-      .fill(null)
-      .map(() => Array(size).fill(false));
-
-    visited[startY][startX] = true;
-
-    while (queue.length > 0) {
-      const [x, y] = queue.shift()!;
-      if (x === goalX && y === goalY) {
-        return true; // Path to the goal found
-      }
-
-      const directions = [
-        [0, -1],
-        [0, 1],
-        [-1, 0],
-        [1, 0]
-      ];
-      for (const [dx, dy] of directions) {
-        const nx = x + dx;
-        const ny = y + dy;
-
-        if (isInBounds(nx, ny) && !visited[ny][nx] && maze[ny][nx] !== 'wall') {
-          visited[ny][nx] = true;
-          queue.push([nx, ny]);
-        }
-      }
-    }
-
-    return false; // No path found
-  }
-
-  // Generate and validate until we get a solvable maze
-  let maze = generateAndValidateMaze();
-  while (!isSolvable(maze, 1, 1, size - 2, size - 2)) {
-    maze = generateAndValidateMaze();
-  }
-
+  maze[size - 2][size - 2] = 'airlock';
   return maze;
+});
+
+function isSolvable(maze: CellType[][]) {
+  const size = maze.length;
+  const queue: [number, number][] = [[1, 1]];
+  const visited = maze.map((row) => row.map(() => false));
+  visited[1][1] = true;
+
+  for (let head = 0; head < queue.length; head++) {
+    const [x, y] = queue[head];
+    if (x === size - 2 && y === size - 2) return true;
+
+    for (const [dx, dy] of NEIGHBORS) {
+      const nx = x + dx;
+      const ny = y + dy;
+      if (
+        isInBounds(size, nx, ny) &&
+        !visited[ny][nx] &&
+        maze[ny][nx] !== 'wall'
+      ) {
+        visited[ny][nx] = true;
+        queue.push([nx, ny]);
+      }
+    }
+  }
+  return false;
 }
+
+// Carves mazes until one has a way from the start to the airlock.
+export const generateMaze = Effect.fn('generateMaze')(function* (
+  size: number,
+  difficulty: Difficulty
+) {
+  let maze = yield* carveMaze(size, difficulty);
+  while (!isSolvable(maze)) maze = yield* carveMaze(size, difficulty);
+  return maze;
+});

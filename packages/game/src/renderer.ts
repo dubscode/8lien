@@ -13,6 +13,7 @@ import { CEILING, Level, Theme } from './level';
 import { EYE, Enemy, World, isAlive } from './world';
 
 import { ENEMY_KINDS, EnemyId } from './content';
+import { poolSize } from './machines';
 
 const LOOK: Record<
   Theme,
@@ -397,8 +398,7 @@ export class Renderer {
       }
       const mesh = this.pools[i];
       mesh.visible = true;
-      // A pool spreads as the body falls and shrinks as it dries.
-      const size = pool.radius * Math.min(1, pool.left / 2, 12.5 - pool.left);
+      const size = pool.radius * poolSize(pool.state);
       mesh.scale.set(size, 1, size);
       mesh.position.set(pool.x, pool.y + 0.02 + i * 0.001, pool.z);
     });
