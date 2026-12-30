@@ -1,6 +1,12 @@
 'use client';
 
-import { CellType, CharacterType, NPC, Position } from '@/lib/types';
+import {
+  CellType,
+  CharacterType,
+  Difficulty,
+  NPC,
+  Position
+} from '@/lib/types';
 import {
   ChevronDown,
   ChevronLeft,
@@ -8,8 +14,12 @@ import {
   ChevronUp
 } from 'lucide-react';
 import { GRID_SIZE, generateMaze, sprites } from '@/lib/game';
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useMutation, useQuery } from 'convex/react';
+import {
+  useEffect,
+  useEffectEvent,
+  useState,
+  useSyncExternalStore
+} from 'react';
 
 import { ArcadeButton } from './arcade-button';
 import { Button } from '../ui/button';
@@ -18,9 +28,48 @@ import { GameOver } from './game-over';
 import { GameWon } from './game-won';
 import Image from 'next/image';
 import { Scoreboard } from '@/components/game/scoreboard';
-import { api } from '@/convex/_generated/api';
+import { getPlayer, updateScore } from '@/lib/players';
 import { initialMaze } from '@/components/game/initial-maze';
-import { v4 as uuidv4 } from 'uuid';
+
+function getPlayerId() {
+  let playerId = localStorage.getItem('alienGamePlayerId');
+  if (!playerId) {
+    playerId = crypto.randomUUID();
+    localStorage.setItem('alienGamePlayerId', playerId);
+  }
+  return playerId;
+}
+
+function getDifficulty(played: number, survived: number): Difficulty {
+  const survivalRate = played < 1 ? 0 : survived / played;
+
+  if (survivalRate < 0.33) return 'easy';
+  else if (survivalRate < 0.66) return 'medium';
+  else return 'hard';
+}
+
+const NPC_SPEED: Record<Difficulty, number> = {
+  easy: 1000,
+  medium: 700,
+  hard: 500
+};
+
+function subscribeToResize(onChange: () => void) {
+  window.addEventListener('resize', onChange);
+  return () => window.removeEventListener('resize', onChange);
+}
+
+function getCellSize() {
+  const containerWidth = window.innerWidth - 32; // 32px for padding
+  const containerHeight = window.innerHeight - 275; // Reserve space for title and instructions
+  return Math.floor(Math.min(containerWidth, containerHeight) / GRID_SIZE);
+}
+
+function isCaught(position: Position, npcs: NPC[]) {
+  return npcs.some(
+    (npc) => npc.position.x === position.x && npc.position.y === position.y
+  );
+}
 
 export function GameBoard() {
   const [playerPosition, setPlayerPosition] = useState<Position>({
@@ -34,109 +83,15 @@ export function GameBoard() {
   const [survived, setSurvived] = useState(0);
   const [gameOver, setGameOver] = useState(false);
   const [gameWon, setGameWon] = useState(false);
-  const [cellSize, setCellSize] = useState(40);
-  const [playerId, setPlayerId] = useState<string | null>(null);
+  const cellSize = useSyncExternalStore(
+    subscribeToResize,
+    getCellSize,
+    () => 40
+  );
 
-  const player = useQuery(api.players.getPlayer, { playerId });
+  const difficulty = getDifficulty(played, survived);
 
-  const movePlayer = (dx: number, dy: number) => {
-    if (gameOver) return;
-
-    setPlayerPosition((prev) => {
-      const newX = Math.max(0, Math.min(GRID_SIZE - 1, prev.x + dx));
-      const newY = Math.max(0, Math.min(GRID_SIZE - 1, prev.y + dy));
-      if (maze[newY][newX] !== 'wall') {
-        if (maze[newY][newX] === 'airlock') {
-          handleGameWon();
-        } else {
-          return { x: newX, y: newY };
-        }
-      }
-      return prev;
-    });
-  };
-
-  useEffect(() => {
-    if (player) {
-      setPlayed(player.gamesPlayed);
-      setSurvived(player.gamesSurvived);
-    } else {
-      setPlayed(0);
-      setSurvived(0);
-    }
-  }, [player]);
-
-  const updateUserScore = useMutation(api.players.updateScore);
-
-  useEffect(() => {
-    // Get or create player ID
-    let storedPlayerId = localStorage.getItem('alienGamePlayerId');
-    if (!storedPlayerId) {
-      storedPlayerId = uuidv4();
-      localStorage.setItem('alienGamePlayerId', storedPlayerId);
-    }
-    setPlayerId(storedPlayerId);
-  }, []);
-
-  const handleGameOver = () => {
-    setPlayerType('chestburster');
-    setGameOver(true);
-
-    if (playerId) {
-      updateUserScore({
-        playerId,
-        gamesPlayed: played + 1,
-        gamesSurvived: survived
-      });
-    }
-  };
-
-  const handleGameWon = () => {
-    setGameWon(true);
-
-    if (playerId) {
-      updateUserScore({
-        playerId,
-        gamesPlayed: played + 1,
-        gamesSurvived: survived + 1
-      });
-    }
-  };
-
-  const handleResetScores = () => {
-    if (playerId) {
-      if (confirm('Are you sure you want to reset the scores?')) {
-        updateUserScore({
-          playerId,
-          gamesPlayed: 0,
-          gamesSurvived: 0
-        });
-        setPlayed(0);
-        setSurvived(0);
-      }
-    }
-  };
-
-  const difficulty = useMemo(() => {
-    const survivalRate = played < 1 ? 0 : survived / played;
-
-    if (survivalRate < 0.33) return 'easy';
-    else if (survivalRate < 0.66) return 'medium';
-    else return 'hard';
-  }, [survived, played]);
-
-  const npcSpeed = useMemo(() => {
-    switch (difficulty) {
-      case 'easy':
-        return 1000;
-      case 'medium':
-        return 700;
-      case 'hard':
-        return 500;
-    }
-  }, [difficulty]);
-
-  const initializeGame = useCallback(() => {
+  const initializeGame = (difficulty: Difficulty) => {
     const newMaze = generateMaze(GRID_SIZE, difficulty);
     setMaze(newMaze);
     setPlayerPosition({ x: 1, y: 1 });
@@ -168,111 +123,118 @@ export function GameBoard() {
     setNpcs(newNpcs as NPC[]);
     setGameOver(false);
     setGameWon(false);
+  };
+
+  const saveScore = (gamesPlayed: number, gamesSurvived: number) => {
+    setPlayed(gamesPlayed);
+    setSurvived(gamesSurvived);
+    updateScore({ playerId: getPlayerId(), gamesPlayed, gamesSurvived });
+  };
+
+  const handleGameOver = () => {
+    setPlayerType('chestburster');
+    setGameOver(true);
+    saveScore(played + 1, survived);
+  };
+
+  const handleGameWon = () => {
+    setGameWon(true);
+    saveScore(played + 1, survived + 1);
+  };
+
+  const handleResetScores = () => {
+    if (confirm('Are you sure you want to reset the scores?')) {
+      saveScore(0, 0);
+      if (difficulty !== 'easy') initializeGame('easy');
+    }
+  };
+
+  const movePlayer = (dx: number, dy: number) => {
+    if (gameOver || gameWon) return;
+
+    const position = {
+      x: Math.max(0, Math.min(GRID_SIZE - 1, playerPosition.x + dx)),
+      y: Math.max(0, Math.min(GRID_SIZE - 1, playerPosition.y + dy))
+    };
+    const cell = maze[position.y][position.x];
+    if (cell === 'wall') return;
+
+    setPlayerPosition(position);
+    if (cell === 'airlock') handleGameWon();
+    else if (isCaught(position, npcs)) handleGameOver();
+  };
+
+  const startFirstGame = useEffectEvent(
+    (player: { gamesPlayed: number; gamesSurvived: number } | null) => {
+      const gamesPlayed = player?.gamesPlayed ?? 0;
+      const gamesSurvived = player?.gamesSurvived ?? 0;
+      setPlayed(gamesPlayed);
+      setSurvived(gamesSurvived);
+      initializeGame(getDifficulty(gamesPlayed, gamesSurvived));
+    }
+  );
+
+  useEffect(() => {
+    getPlayer(getPlayerId())
+      .catch(() => null)
+      .then(startFirstGame);
+  }, []);
+
+  const moveNpcs = useEffectEvent(() => {
+    if (gameOver || gameWon) return;
+
+    const movedNpcs = npcs.map((npc) => {
+      const validMoves = [
+        { x: 0, y: -1 },
+        { x: 0, y: 1 },
+        { x: -1, y: 0 },
+        { x: 1, y: 0 }
+      ].filter((dir) => {
+        const newX = npc.position.x + dir.x;
+        const newY = npc.position.y + dir.y;
+        return (
+          newX >= 0 &&
+          newX < GRID_SIZE &&
+          newY >= 0 &&
+          newY < GRID_SIZE &&
+          maze[newY][newX] !== 'wall'
+        );
+      });
+      if (validMoves.length === 0) return npc;
+
+      const move = validMoves[Math.floor(Math.random() * validMoves.length)];
+      return {
+        ...npc,
+        position: { x: npc.position.x + move.x, y: npc.position.y + move.y }
+      };
+    });
+
+    setNpcs(movedNpcs);
+    if (isCaught(playerPosition, movedNpcs)) handleGameOver();
+  });
+
+  useEffect(() => {
+    const npcMoveInterval = setInterval(moveNpcs, NPC_SPEED[difficulty]);
+    return () => clearInterval(npcMoveInterval);
   }, [difficulty]);
 
-  useEffect(() => {
-    initializeGame();
-
-    const handleResize = () => {
-      const containerWidth = window.innerWidth - 32; // 32px for padding
-      const containerHeight = window.innerHeight - 275; // Reserve space for title and instructions
-      const newCellSize = Math.floor(
-        Math.min(containerWidth, containerHeight) / GRID_SIZE
-      );
-      setCellSize(newCellSize);
-    };
-
-    handleResize();
-    window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
-  }, [initializeGame]);
-
-  const moveNpcs = useCallback(() => {
-    setNpcs((currentNpcs) =>
-      currentNpcs.map((npc) => {
-        const directions = [
-          { x: 0, y: -1 },
-          { x: 0, y: 1 },
-          { x: -1, y: 0 },
-          { x: 1, y: 0 }
-        ];
-        const validMoves = directions.filter((dir) => {
-          const newX = npc.position.x + dir.x;
-          const newY = npc.position.y + dir.y;
-          return (
-            newX >= 0 &&
-            newX < GRID_SIZE &&
-            newY >= 0 &&
-            newY < GRID_SIZE &&
-            maze[newY][newX] !== 'wall'
-          );
-        });
-
-        if (validMoves.length > 0) {
-          const randomMove =
-            validMoves[Math.floor(Math.random() * validMoves.length)];
-          return {
-            ...npc,
-            position: {
-              x: npc.position.x + randomMove.x,
-              y: npc.position.y + randomMove.y
-            }
-          };
-        }
-        return npc;
-      })
-    );
-  }, [maze]);
+  const handleKeyPress = useEffectEvent((e: KeyboardEvent) => {
+    switch (e.key) {
+      case 'ArrowUp':
+        return movePlayer(0, -1);
+      case 'ArrowDown':
+        return movePlayer(0, 1);
+      case 'ArrowLeft':
+        return movePlayer(-1, 0);
+      case 'ArrowRight':
+        return movePlayer(1, 0);
+    }
+  });
 
   useEffect(() => {
-    const npcMoveInterval = setInterval(moveNpcs, npcSpeed);
-    return () => clearInterval(npcMoveInterval);
-  }, [moveNpcs, npcSpeed]);
-
-  useEffect(() => {
-    const handleKeyPress = (e: KeyboardEvent) => {
-      if (gameOver) return;
-
-      const newPosition = { ...playerPosition };
-      switch (e.key) {
-        case 'ArrowUp':
-          newPosition.y = Math.max(0, playerPosition.y - 1);
-          break;
-        case 'ArrowDown':
-          newPosition.y = Math.min(GRID_SIZE - 1, playerPosition.y + 1);
-          break;
-        case 'ArrowLeft':
-          newPosition.x = Math.max(0, playerPosition.x - 1);
-          break;
-        case 'ArrowRight':
-          newPosition.x = Math.min(GRID_SIZE - 1, playerPosition.x + 1);
-          break;
-      }
-
-      if (maze[newPosition.y][newPosition.x] !== 'wall') {
-        setPlayerPosition(newPosition);
-        if (maze[newPosition.y][newPosition.x] === 'airlock') {
-          handleGameWon();
-        }
-      }
-    };
-
     window.addEventListener('keydown', handleKeyPress);
     return () => window.removeEventListener('keydown', handleKeyPress);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [playerPosition, maze, gameOver]);
-
-  useEffect(() => {
-    const collidingNpc = npcs.find(
-      (npc) =>
-        npc.position.x === playerPosition.x &&
-        npc.position.y === playerPosition.y
-    );
-    if (collidingNpc) {
-      handleGameOver();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [playerPosition, npcs]);
+  }, []);
 
   return (
     <div className='flex h-screen w-full flex-col items-center justify-between bg-black p-4 text-white'>
@@ -303,9 +265,9 @@ export function GameBoard() {
           </div>
         )}
         {gameOver ? (
-          <GameOver initializeGame={initializeGame} />
+          <GameOver initializeGame={() => initializeGame(difficulty)} />
         ) : gameWon ? (
-          <GameWon initializeGame={initializeGame} />
+          <GameWon initializeGame={() => initializeGame(difficulty)} />
         ) : (
           <div
             className='grid border-4 border-gray-700 bg-gray-900 p-2'
@@ -333,7 +295,7 @@ export function GameBoard() {
                         alt={playerType}
                         width={cellSize}
                         height={cellSize}
-                        className='pixel-art absolute left-0 top-0 h-full w-full object-contain'
+                        className='pixel-art absolute top-0 left-0 h-full w-full object-contain'
                         priority
                       />
                     )}
@@ -343,7 +305,7 @@ export function GameBoard() {
                         alt={npc.type}
                         width={cellSize}
                         height={cellSize}
-                        className='pixel-art absolute left-0 top-0 h-full w-full object-contain'
+                        className='pixel-art absolute top-0 left-0 h-full w-full object-contain'
                         priority
                       />
                     )}
@@ -353,7 +315,7 @@ export function GameBoard() {
                         alt={'airlock'}
                         width={cellSize}
                         height={cellSize}
-                        className='pixel-art absolute left-0 top-0 h-full w-full object-contain'
+                        className='pixel-art absolute top-0 left-0 h-full w-full object-contain'
                         priority
                       />
                     )}

@@ -63,7 +63,7 @@ export function Scoreboard({
 
   return (
     <div
-      className={`${pressStart2P.className} relative w-full rounded-lg border-4 border-primary/50 bg-black/90 shadow-2xl`}
+      className={`${pressStart2P.className} border-primary/50 relative w-full rounded-lg border-4 bg-black/90 shadow-2xl`}
       style={{
         padding: `${6 * scaleFactor}px`,
         maxWidth: `${cellSize * 10}px` // Adjust max-width based on cell size

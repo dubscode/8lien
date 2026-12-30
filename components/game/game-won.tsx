@@ -31,9 +31,8 @@ export function GameWon({ initializeGame }: GameWonProps) {
       <Image
         src={sprites.airlock}
         alt='Airlock'
-        layout='fill'
-        objectFit='contain'
-        className='opacity-20'
+        fill
+        className='object-contain opacity-20'
       />
       <div className='absolute inset-0 flex flex-col items-center justify-center text-center'>
         <h2 className='font-pixel mb-4 text-4xl'>You Survived!</h2>
@@ -42,7 +41,7 @@ export function GameWon({ initializeGame }: GameWonProps) {
         </p>
         <button
           onClick={handleInitializeGame}
-          className='font-pixel focus:shadow-outline rounded bg-blue-500 px-4 py-2 font-bold text-white hover:bg-blue-700 focus:outline-none'
+          className='font-pixel rounded-sm bg-blue-500 px-4 py-2 font-bold text-white hover:bg-blue-700 focus:outline-hidden'
           aria-label='Play Again'
         >
           Play Again

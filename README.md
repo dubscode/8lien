@@ -2,44 +2,18 @@
 
 ![Xenomorph](/assets/xenomorph.png?height=300&width=300)
 
-Join the adventure in 8-bit Alien Escape, a thrilling multiplayer 2D game. Navigate through a space station maze, avoid face huggers and xenomorphs, and survive the challenges. Play as humans, androids, or aliens in this immersive web app built with Next.js and Convex backend. This project was created as a submission for [LWJ Web Dev Challenge Hackathon 7: Spooky Apps](https://www.learnwithjason.dev/blog/web-dev-challenge-s1e7-spooky-hackathon).
-
-## Features
-
-- Backend powered by Convex
+Join the adventure in 8-bit Alien Escape, a thrilling multiplayer 2D game. Navigate through a space station maze, avoid face huggers and xenomorphs, and survive the challenges. Play as humans, androids, or aliens in this immersive web app built with Next.js and Neon Postgres. This project was created as a submission for [LWJ Web Dev Challenge Hackathon 7: Spooky Apps](https://www.learnwithjason.dev/blog/web-dev-challenge-s1e7-spooky-hackathon).
 
 ## Tech Stack
 
-- **Frontend**: Next.js
-- **Authentication**: Clerk
-- **Backend**: Convex
-- **AI Services**: OpenAI (GPT for text generation, DALL-E for image generation)
-- **Database**: Convex Database
-- **File Storage**: Vercel Blob
+- **Frontend**: Next.js, React, Tailwind CSS
+- **Database**: Neon Postgres with Drizzle ORM
+- **Hosting**: Vercel
 - **AI Assistant**: v0.dev
 
-<!-- ## How It Works
+## Images
 
-1. **Monster Generation**:
-
-   - OpenAI's GPT generates structured objects with monster parameters
-   - These parameters are used to create an image generation prompt
-   - DALL-E uses this prompt to generate a unique monster image
-
-2. **Data Storage**:
-
-   - Generated monsters and their metadata are stored in the Convex database
-   - Monster images are stored in Convex's storage backend
-
-3. **User Interface**:
-
-   - The app displays a leaderboard and a carousel of generated monsters
-   - New monsters are automatically created every 5 minutes using Convex cron jobs
-
-4. **User Interaction**:
-   - Users must authenticate using Clerk to participate
-   - Authenticated users can vote monsters up or down
-   - Votes affect the monster's position on the leaderboard -->
+The 8-bit sprites live in `assets/` and are bundled with the app. The repository is the source of truth for them, so keep a copy here even if they are also hosted elsewhere.
 
 ## Getting Started
 
@@ -52,26 +26,24 @@ To run this project locally, follow these steps:
    cd 8lien
    ```
 
-2. Install dependencies:
+2. Install dependencies (Node 24 and pnpm):
 
    ```
-   npm install
+   pnpm install
    ```
 
 3. Set up environment variables:
-   Create a `.env.local` file in the root directory and add the following variables:
+   Copy `.env.example` to `.env.local` and set the Neon connection string:
 
    ```
-   NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=your_clerk_publishable_key
-   CLERK_SECRET_KEY=your_clerk_secret_key
-   OPENAI_API_KEY=your_openai_api_key
-   CONVEX_DEPLOYMENT=your_convex_deployment_url
+   DATABASE_URL=your_neon_connection_string
    ```
 
-4. Start the development server:
+4. Create the database tables and start the development server:
 
    ```
-   npm run dev
+   pnpm db:migrate
+   pnpm dev
    ```
 
 5. Open `http://localhost:3000` in your browser to see the application.
@@ -94,9 +66,7 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 
 - Thanks to the organizers of [LWJ Web Dev Challenge Hackathon 7: Spooky Apps](https://www.learnwithjason.dev/blog/web-dev-challenge-s1e7-spooky-hackathon)
 - Shoutout to the amazing APIs and services that made this project possible:
-  - OpenAI
-  - Clerk
-  - Convex
+  - Neon
   - Next.js
   - ChatGPT to help create better prompts
   - v0.dev for making the UI much easier and faster to create
