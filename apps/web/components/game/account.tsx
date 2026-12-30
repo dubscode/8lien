@@ -1,6 +1,6 @@
 'use client';
 
-import { authClient } from '@/lib/auth-client';
+import { authClient } from '@8lien/auth/client';
 import { useState } from 'react';
 
 const buttonClass =

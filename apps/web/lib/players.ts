@@ -2,10 +2,10 @@
 
 import { eq, sql } from 'drizzle-orm';
 
-import { auth } from '@/lib/auth';
-import { db } from '@/db';
+import { auth } from '@8lien/auth';
+import { db } from '@8lien/db';
 import { headers } from 'next/headers';
-import { players } from '@/db/schema';
+import { players } from '@8lien/db/schema';
 import { z } from 'zod';
 
 // Browser ids are UUIDs and account ids are not, so a browser id can never name an account's row.
