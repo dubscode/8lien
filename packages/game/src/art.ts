@@ -375,6 +375,19 @@ export function shotSheet() {
   return sheet([acid, bolt]);
 }
 
+// A pool of acid blood, seen from above.
+export function poolSheet() {
+  const p = new Pix(32, 32);
+  p.disc(16, 16, 15, 14, 0x3d5a12);
+  p.disc(15, 16, 13, 12, 0x6f9a1e);
+  p.disc(14, 15, 10, 9, C.acid);
+  p.disc(11, 12, 4, 3, 0xe9ff9a);
+  p.disc(22, 21, 2, 2, 0xe9ff9a);
+  p.rect(7, 22, 2, 2, 0x6f9a1e);
+  p.rect(20, 9, 3, 2, 0x6f9a1e);
+  return sheet([p]);
+}
+
 // Data URLs for the interface: item icons and the first-person weapon frames.
 export function interfaceArt() {
   const url = (pix: Pix, scale: number) => sheet([pix], scale).toDataURL();

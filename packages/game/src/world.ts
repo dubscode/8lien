@@ -116,12 +116,28 @@ export interface Door {
   timer: number;
 }
 
+// Acid blood left where an alien died. It burns the player who stands in it until it dries.
+export interface Pool {
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+  left: number;
+}
+
+const POOL_SECONDS = 12;
+const POOL_DAMAGE = 6;
+const POOL_TICK = 0.5;
+
 export interface World {
   index: number;
   level: Level;
   player: Player;
   enemies: Enemy[];
   projectiles: Projectile[];
+  pools: Pool[];
+  // Seconds until acid can burn the player again.
+  burn: number;
   doors: Map<number, Door>;
   crates: Set<number>;
   pickups: Spawn<ItemId>[];
@@ -233,6 +249,8 @@ export function createWorld(
     seconds: save?.seconds ?? 0,
     message: '',
     messageTime: 0,
+    pools: [],
+    burn: 0,
     spawned: 0,
     over: false,
     events: []
@@ -494,6 +512,15 @@ function wound(world: World, enemy: Enemy, damage: number) {
       world.killed.push(enemy.id);
     }
     sound(world, enemy.def.boss ? 'roar' : 'kill');
+    if (enemy.kind !== 'android') {
+      world.pools.push({
+        x: enemy.x,
+        y: world.level.floor[cell(world.level, enemy.x, enemy.z)],
+        z: enemy.z,
+        radius: enemy.def.radius * 1.5 + 0.3,
+        left: POOL_SECONDS
+      });
+    }
     if (enemy.def.boss)
       say(world, `${enemy.def.name} is dead. The lift is open.`);
     return;
@@ -898,6 +925,21 @@ export function step(world: World, input: Input, dt: number) {
     world.taken.push(pickup.id);
     return false;
   });
+
+  world.burn = Math.max(0, world.burn - dt);
+  world.pools = world.pools.filter((pool) => (pool.left -= dt) > 0);
+  if (
+    world.burn === 0 &&
+    world.pools.some(
+      (pool) =>
+        Math.abs(pool.y - player.y) < STEP &&
+        Math.hypot(pool.x - player.x, pool.z - player.z) < pool.radius
+    )
+  ) {
+    world.burn = POOL_TICK;
+    harm(world, POOL_DAMAGE);
+    say(world, 'Acid blood. Get off it.');
+  }
 
   if (player.health <= 0) {
     world.over = true;

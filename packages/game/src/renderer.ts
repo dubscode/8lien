@@ -6,6 +6,7 @@ import {
   TileName,
   atlas,
   itemSheet,
+  poolSheet,
   shotSheet
 } from './art';
 import { CEILING, Level, Theme } from './level';
@@ -67,6 +68,7 @@ export class Renderer {
   private readonly tiles = pixelTexture(atlas());
   private readonly items = pixelTexture(itemSheet());
   private readonly shots = pixelTexture(shotSheet());
+  private readonly acid = pixelTexture(poolSheet());
   private readonly sheets: Map<EnemyId, THREE.Texture>;
 
   private scene = new THREE.Scene();
@@ -74,6 +76,7 @@ export class Renderer {
   private enemies = new Map<number, THREE.Sprite>();
   private pickups = new Map<number, THREE.Sprite>();
   private bolts: THREE.Sprite[] = [];
+  private pools: THREE.Mesh[] = [];
 
   // `sprites` gives the address of each enemy's sheet: four square frames in a row (walk, walk, attack, dead).
   constructor(
@@ -130,6 +133,7 @@ export class Renderer {
     this.enemies.clear();
     this.pickups.clear();
     this.bolts = [];
+    this.pools = [];
   }
 
   load(world: World) {
@@ -383,6 +387,25 @@ export class Renderer {
       this.bolts[i].visible = false;
     }
 
+    world.pools.forEach((pool, i) => {
+      if (!this.pools[i]) {
+        this.pools[i] = new THREE.Mesh(
+          new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2),
+          new THREE.MeshBasicMaterial({ map: this.acid, transparent: true })
+        );
+        this.scene.add(this.pools[i]);
+      }
+      const mesh = this.pools[i];
+      mesh.visible = true;
+      // A pool spreads as the body falls and shrinks as it dries.
+      const size = pool.radius * Math.min(1, pool.left / 2, 12.5 - pool.left);
+      mesh.scale.set(size, 1, size);
+      mesh.position.set(pool.x, pool.y + 0.02 + i * 0.001, pool.z);
+    });
+    for (let i = world.pools.length; i < this.pools.length; i++) {
+      this.pools[i].visible = false;
+    }
+
     this.gl.render(this.scene, this.camera);
   }
 
@@ -392,6 +415,7 @@ export class Renderer {
       this.tiles,
       this.items,
       this.shots,
+      this.acid,
       ...this.sheets.values()
     ]) {
       texture.dispose();
