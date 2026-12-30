@@ -19,6 +19,9 @@ The 8-bit sprites live in `assets/` and are bundled with the app. The repository
 
 To run this project locally, follow these steps:
 
+The repository is a Turborepo: the site is in `apps/web`, the database schema and migrations in
+`packages/db`, and the Better Auth setup in `packages/auth`. Run the commands below from the root.
+
 1. Clone the repository:
 
    ```
@@ -33,7 +36,7 @@ To run this project locally, follow these steps:
    ```
 
 3. Set up environment variables:
-   Copy `.env.example` to `.env.local` and set the Neon connection string and the sign-in values:
+   Copy `apps/web/.env.example` to `apps/web/.env.local` and set the Neon connection string and the sign-in values:
 
    ```
    DATABASE_URL=your_neon_connection_string
