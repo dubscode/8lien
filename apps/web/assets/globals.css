@@ -83,3 +83,21 @@
   image-rendering: pixelated;
   image-rendering: crisp-edges;
 }
+
+/* An enemy sheet holds four frames in a row; this steps between the two walking frames. */
+.walk {
+  background-size: 400% 100%;
+  animation: walk 0.7s steps(1) infinite;
+}
+
+@keyframes walk {
+  50% {
+    background-position: 33.333% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .walk {
+    animation: none;
+  }
+}

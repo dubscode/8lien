@@ -3,26 +3,17 @@
 import {
   ARMOR,
   CAST,
-  CharacterId,
   ITEM_NAMES,
   Session,
   WEAPONS,
   interfaceArt
 } from '@8lien/game';
-import { sprites } from '@/lib/game';
+import { portraits } from '@/lib/portraits';
 
 import Image from 'next/image';
 import { useSyncExternalStore } from 'react';
 
 let cachedArt: ReturnType<typeof interfaceArt> | undefined;
-
-// The maze game's cast, with the same pictures.
-export const portraits: Record<CharacterId, string> = {
-  ripley: sprites.woman,
-  hicks: sprites.man,
-  bishop: sprites.android,
-  alien: sprites.xenomorph
-};
 
 export const gameArt = () => (cachedArt ??= interfaceArt());
 

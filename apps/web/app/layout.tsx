@@ -14,9 +14,9 @@ const pressStart2P = Press_Start_2P({
 });
 
 export const metadata: Metadata = {
-  title: '8-bit Alien Escape - Multiplayer 2D Space Station Maze Game',
+  title: '8lien',
   description:
-    'Join the adventure in 8-bit Alien Escape, a thrilling multiplayer 2D game. Navigate through a space station maze, avoid face huggers and xenomorphs, and survive the challenges. Play as humans, androids, or aliens in this immersive web app built with Next.js.'
+    'Two games on one dark station: 8lien in 3D, a first-person pixel shooter with saved runs, and the original 8-bit maze. Play as Ripley, Hicks, Bishop or the Alien and reach the airlock.'
 };
 
 export default function RootLayout({

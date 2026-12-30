@@ -15,7 +15,8 @@ import {
   flowMachine
 } from '@8lien/game';
 import { ReactNode, useEffect, useRef } from 'react';
-import { gameArt, portraits, useHud } from './hud';
+import { gameArt, useHud } from './hud';
+import { portraits } from '@/lib/portraits';
 
 import Image from 'next/image';
 import Link from 'next/link';
