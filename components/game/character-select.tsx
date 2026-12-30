@@ -34,14 +34,14 @@ export function CharacterSelect({
           <button
             key={character.type}
             onClick={() => setPlayerType(character.type)}
-            className={`flex flex-col items-center rounded p-1 transition-colors ${
+            className={`flex flex-col items-center rounded-sm p-1 transition-colors ${
               playerType === character.type
                 ? 'bg-blue-500'
                 : 'bg-gray-700 hover:bg-gray-600'
             }`}
             title={character.name}
           >
-            <div className='relative size-6 overflow-hidden rounded'>
+            <div className='relative size-6 overflow-hidden rounded-sm'>
               <Image
                 src={sprites[character.type]}
                 alt={`${character.name} character`}

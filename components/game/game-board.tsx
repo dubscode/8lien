@@ -9,7 +9,6 @@ import {
 } from 'lucide-react';
 import { GRID_SIZE, generateMaze, sprites } from '@/lib/game';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useMutation, useQuery } from 'convex/react';
 
 import { ArcadeButton } from './arcade-button';
 import { Button } from '../ui/button';
@@ -18,9 +17,17 @@ import { GameOver } from './game-over';
 import { GameWon } from './game-won';
 import Image from 'next/image';
 import { Scoreboard } from '@/components/game/scoreboard';
-import { api } from '@/convex/_generated/api';
+import { getPlayer, updateScore } from '@/lib/players';
 import { initialMaze } from '@/components/game/initial-maze';
-import { v4 as uuidv4 } from 'uuid';
+
+function getPlayerId() {
+  let playerId = localStorage.getItem('alienGamePlayerId');
+  if (!playerId) {
+    playerId = crypto.randomUUID();
+    localStorage.setItem('alienGamePlayerId', playerId);
+  }
+  return playerId;
+}
 
 export function GameBoard() {
   const [playerPosition, setPlayerPosition] = useState<Position>({
@@ -35,9 +42,6 @@ export function GameBoard() {
   const [gameOver, setGameOver] = useState(false);
   const [gameWon, setGameWon] = useState(false);
   const [cellSize, setCellSize] = useState(40);
-  const [playerId, setPlayerId] = useState<string | null>(null);
-
-  const player = useQuery(api.players.getPlayer, { playerId });
 
   const movePlayer = (dx: number, dy: number) => {
     if (gameOver) return;
@@ -56,64 +60,35 @@ export function GameBoard() {
     });
   };
 
-  useEffect(() => {
-    if (player) {
-      setPlayed(player.gamesPlayed);
-      setSurvived(player.gamesSurvived);
-    } else {
-      setPlayed(0);
-      setSurvived(0);
-    }
-  }, [player]);
-
-  const updateUserScore = useMutation(api.players.updateScore);
+  const saveScore = (gamesPlayed: number, gamesSurvived: number) => {
+    setPlayed(gamesPlayed);
+    setSurvived(gamesSurvived);
+    updateScore({ playerId: getPlayerId(), gamesPlayed, gamesSurvived });
+  };
 
   useEffect(() => {
-    // Get or create player ID
-    let storedPlayerId = localStorage.getItem('alienGamePlayerId');
-    if (!storedPlayerId) {
-      storedPlayerId = uuidv4();
-      localStorage.setItem('alienGamePlayerId', storedPlayerId);
-    }
-    setPlayerId(storedPlayerId);
+    getPlayer(getPlayerId()).then((player) => {
+      if (player) {
+        setPlayed(player.gamesPlayed);
+        setSurvived(player.gamesSurvived);
+      }
+    });
   }, []);
 
   const handleGameOver = () => {
     setPlayerType('chestburster');
     setGameOver(true);
-
-    if (playerId) {
-      updateUserScore({
-        playerId,
-        gamesPlayed: played + 1,
-        gamesSurvived: survived
-      });
-    }
+    saveScore(played + 1, survived);
   };
 
   const handleGameWon = () => {
     setGameWon(true);
-
-    if (playerId) {
-      updateUserScore({
-        playerId,
-        gamesPlayed: played + 1,
-        gamesSurvived: survived + 1
-      });
-    }
+    saveScore(played + 1, survived + 1);
   };
 
   const handleResetScores = () => {
-    if (playerId) {
-      if (confirm('Are you sure you want to reset the scores?')) {
-        updateUserScore({
-          playerId,
-          gamesPlayed: 0,
-          gamesSurvived: 0
-        });
-        setPlayed(0);
-        setSurvived(0);
-      }
+    if (confirm('Are you sure you want to reset the scores?')) {
+      saveScore(0, 0);
     }
   };
 
@@ -333,7 +308,7 @@ export function GameBoard() {
                         alt={playerType}
                         width={cellSize}
                         height={cellSize}
-                        className='pixel-art absolute left-0 top-0 h-full w-full object-contain'
+                        className='pixel-art absolute top-0 left-0 h-full w-full object-contain'
                         priority
                       />
                     )}
@@ -343,7 +318,7 @@ export function GameBoard() {
                         alt={npc.type}
                         width={cellSize}
                         height={cellSize}
-                        className='pixel-art absolute left-0 top-0 h-full w-full object-contain'
+                        className='pixel-art absolute top-0 left-0 h-full w-full object-contain'
                         priority
                       />
                     )}
@@ -353,7 +328,7 @@ export function GameBoard() {
                         alt={'airlock'}
                         width={cellSize}
                         height={cellSize}
-                        className='pixel-art absolute left-0 top-0 h-full w-full object-contain'
+                        className='pixel-art absolute top-0 left-0 h-full w-full object-contain'
                         priority
                       />
                     )}

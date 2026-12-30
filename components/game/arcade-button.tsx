@@ -2,8 +2,7 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 
-interface ArcadeButtonProps
-  extends React.ButtonHTMLAttributes<HTMLButtonElement> {
+interface ArcadeButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   text: string;
 }
 
@@ -15,7 +14,7 @@ export function ArcadeButton({ text, className, ...props }: ArcadeButtonProps) {
     >
       <span className='relative z-10'>{text}</span>
       <span className='absolute inset-0 overflow-hidden rounded-full'>
-        <span className='absolute -inset-[100%] bg-gradient-to-br from-red-400 to-transparent opacity-0 transition-opacity duration-300 hover:opacity-100' />
+        <span className='absolute -inset-[100%] bg-linear-to-br from-red-400 to-transparent opacity-0 transition-opacity duration-300 hover:opacity-100' />
       </span>
     </Button>
   );
