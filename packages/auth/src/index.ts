@@ -22,17 +22,23 @@ export class AuthError extends Schema.TaggedError<AuthError>()('AuthError', {
 export class Auth extends Context.Service<
   Auth,
   {
-    userId(headers: Headers): Effect.Effect<string | undefined, AuthError>;
+    user(
+      headers: Headers
+    ): Effect.Effect<{ id: string; name: string } | null, AuthError>;
   }
 >()('@8lien/auth/Auth') {
   static readonly layer = Layer.succeed(
     Auth,
     Auth.of({
-      userId: (headers) =>
+      user: (headers) =>
         Effect.tryPromise({
           try: () => auth.api.getSession({ headers }),
           catch: (cause) => new AuthError({ cause })
-        }).pipe(Effect.map((session) => session?.user.id))
+        }).pipe(
+          Effect.map((session) =>
+            session ? { id: session.user.id, name: session.user.name } : null
+          )
+        )
     })
   );
 }

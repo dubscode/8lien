@@ -3,9 +3,8 @@
 import { Effect, Schema } from 'effect';
 import { eq, sql } from 'drizzle-orm';
 
-import { Auth } from '@8lien/auth';
 import { Database } from '@8lien/db';
-import { headers } from 'next/headers';
+import { currentUser } from '@/lib/session';
 import { players } from '@8lien/db/schema';
 import { runtime } from '@/lib/runtime';
 
@@ -64,10 +63,7 @@ function generateSciFiName() {
   return `${getRandomElement(titles)} ${getRandomElement(prefixes)}${getRandomElement(suffixes)}`;
 }
 
-const userId = Effect.gen(function* () {
-  const auth = yield* Auth;
-  return yield* auth.userId(yield* Effect.promise(() => headers()));
-});
+const userId = Effect.map(currentUser, (user) => user?.id);
 
 const findPlayer = Effect.fn('findPlayer')(function* (playerId: string) {
   const database = yield* Database;

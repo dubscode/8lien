@@ -62,7 +62,7 @@ function frame(texture: THREE.Texture, index: number, count: number) {
 export class Renderer {
   private readonly gl: THREE.WebGLRenderer;
   private readonly camera = new THREE.PerspectiveCamera(72, 16 / 9, 0.05, 60);
-  private readonly lantern = new THREE.PointLight(0xffffff, 6, 9, 1.6);
+  private readonly lantern = new THREE.PointLight(0xffe8c8, 2.2, 8, 1.6);
   private readonly tiles = pixelTexture(atlas());
   private readonly items = pixelTexture(itemSheet());
   private readonly shots = pixelTexture(shotSheet());
@@ -132,10 +132,10 @@ export class Renderer {
 
     this.scene.background = new THREE.Color(look.fog);
     this.scene.fog = new THREE.Fog(look.fog, 3, 24);
-    this.scene.add(new THREE.AmbientLight(0xffffff, 0.55));
+    this.scene.add(new THREE.AmbientLight(0xffffff, 0.3));
     this.scene.add(this.lantern);
     for (const light of level.lights) {
-      const lamp = new THREE.PointLight(look.light, 14, 11, 1.4);
+      const lamp = new THREE.PointLight(look.light, 8, 11, 1.4);
       lamp.position.set(light.x, CEILING - 0.6, light.z);
       this.scene.add(lamp);
     }

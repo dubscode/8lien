@@ -99,9 +99,9 @@ export const AMMO_NAMES: Record<AmmoId, string> = {
 };
 
 export const AMMO_PICKUP: Record<AmmoId, number> = {
-  rivets: 20,
-  shells: 6,
-  cells: 4
+  rivets: 30,
+  shells: 8,
+  cells: 6
 };
 
 export const AMMO_MAX: Record<AmmoId, number> = {
@@ -243,7 +243,7 @@ export const ENEMIES: Record<EnemyId, EnemyDef> = {
   },
   sovereign: {
     name: 'The Vharn Sovereign',
-    health: 1300,
+    health: 1000,
     speed: 1.8,
     radius: 0.8,
     height: 2.5,

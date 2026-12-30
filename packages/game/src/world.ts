@@ -169,7 +169,13 @@ export function createWorld(
   const killed = save ? [...save.killed] : [];
   const taken = save ? [...save.taken] : [];
   const unlocked = new Set(save?.unlocked);
-  const from = save?.player ?? { ...carried, ...level.start, yaw: 0 };
+  // Keycards belong to their level, so they stay behind when the lift goes down.
+  const from = save?.player ?? {
+    ...carried,
+    ...level.start,
+    yaw: 0,
+    pack: carried.pack.filter((item) => !item.startsWith('key-'))
+  };
 
   const seen = new Uint8Array(level.width * level.depth);
   if (save)
@@ -228,6 +234,15 @@ export function createWorld(
     over: false,
     events: []
   };
+  if (!save) {
+    // Arrive facing the longest clear view, not a wall.
+    const views = [0, 1, 2, 3].map((turn) => (turn * Math.PI) / 2);
+    const clear = (yaw: number) =>
+      castWall(world, from.x, from.z, Math.sin(yaw), -Math.cos(yaw), 30);
+    world.player.yaw = views.reduce((best, yaw) =>
+      clear(yaw) > clear(best) ? yaw : best
+    );
+  }
   look(world);
   return world;
 }
@@ -340,7 +355,14 @@ function move(
   if (!blocked(world, body.x + dx, body.z, body.y, radius)) body.x += dx;
   if (!blocked(world, body.x, body.z + dz, body.y, radius)) body.z += dz;
 
-  const ground = world.level.floor[cell(world.level, body.x, body.z)];
+  // A body stands on the highest floor it overlaps, so it cannot sink beside a ledge and get wedged.
+  const ground = Math.max(
+    ...[-radius, radius].flatMap((dx) =>
+      [-radius, radius].map(
+        (dz) => world.level.floor[cell(world.level, body.x + dx, body.z + dz)]
+      )
+    )
+  );
   body.y =
     ground > body.y
       ? Math.min(ground, body.y + 5 * dt)

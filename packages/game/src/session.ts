@@ -76,8 +76,7 @@ const HELD = {
 
 // Runs one level: reads the controls, steps the world and draws it, and reports what happened.
 export class Session {
-  // Set by the on-screen controls on touch devices.
-  readonly touch = { forward: 0, strafe: 0, turn: 0, fire: false };
+  private readonly touch = { forward: 0, strafe: 0, turn: 0, fire: false };
 
   private readonly renderer: Renderer;
   private readonly sounds = new Sounds();
@@ -255,6 +254,11 @@ export class Session {
   };
 
   readonly hud = () => this.view;
+
+  // The on-screen controls of touch devices steer through this.
+  steer(change: Partial<Session['touch']>) {
+    Object.assign(this.touch, change);
+  }
 
   pressUse() {
     this.use = true;

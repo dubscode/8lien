@@ -4,12 +4,6 @@ import { PlayerSave, SaveGame } from './save';
 import { LEVELS } from './levels';
 import { newPlayer } from './world';
 
-export interface Begin {
-  level: number;
-  carried: PlayerSave;
-  save: SaveGame | null;
-}
-
 interface FlowContext {
   // The last game that reached the save store, or null when there is none.
   saved: SaveGame | null;
@@ -42,10 +36,6 @@ export const flowMachine = setup({
     loadSave: fromPromise<SaveGame | null>(async () => null),
     writeSave: fromPromise<SaveGame, SaveGame>(async ({ input }) => input),
     clearSave: fromPromise<void>(async () => {})
-  },
-  actions: {
-    beginLevel: (_, begin: Begin) => void begin,
-    setRunning: (_, running: boolean) => void running
   },
   guards: {
     hasSave: ({ context }) => context.saved !== null,
@@ -104,21 +94,9 @@ export const flowMachine = setup({
         },
         briefing: { on: { BEGIN: 'playing', QUIT: 'title' } },
         playing: {
-          entry: {
-            type: 'beginLevel',
-            params: ({ context }) => ({
-              level: context.level,
-              carried: context.carried,
-              save: context.restore
-            })
-          },
           initial: 'active',
           states: {
-            active: {
-              entry: { type: 'setRunning', params: true },
-              exit: { type: 'setRunning', params: false },
-              on: { PAUSE: 'paused', PACK: 'pack', MAP: 'map' }
-            },
+            active: { on: { PAUSE: 'paused', PACK: 'pack', MAP: 'map' } },
             paused: { on: { RESUME: 'active', PAUSE: 'active' } },
             pack: { on: { RESUME: 'active', PACK: 'active' } },
             map: { on: { RESUME: 'active', MAP: 'active' } }
