@@ -1,0 +1,931 @@
+import {
+  AMMO_MAX,
+  AMMO_PICKUP,
+  ARMOR,
+  AmmoId,
+  ArmorId,
+  ENEMIES,
+  EnemyDef,
+  EnemyId,
+  ITEM_NAMES,
+  ItemId,
+  MAX_HEALTH,
+  MEDKIT_HEAL,
+  PACK_SLOTS,
+  STIM_HEAL,
+  STIM_SECONDS,
+  WEAPONS,
+  WeaponId
+} from './content';
+import {
+  DoorSnapshot,
+  EnemySnapshot,
+  newDoor,
+  newEnemy,
+  nextDoor,
+  nextEnemy
+} from './machines';
+import { DoorSpawn, Level, STEP, Spawn, isWall, parseLevel } from './level';
+import { PackItem, PlayerSave, SaveGame } from './save';
+
+import { LEVELS } from './levels';
+
+export type SoundName =
+  | 'shot'
+  | 'scatter'
+  | 'lance'
+  | 'swing'
+  | 'empty'
+  | 'hit'
+  | 'kill'
+  | 'hurt'
+  | 'pickup'
+  | 'door'
+  | 'denied'
+  | 'spit'
+  | 'alert'
+  | 'roar';
+
+export type GameEvent =
+  | { type: 'sound'; name: SoundName }
+  | { type: 'save' }
+  | { type: 'exit' }
+  | { type: 'died' };
+
+export interface Input {
+  forward: number;
+  strafe: number;
+  turn: number;
+  fire: boolean;
+  use: boolean;
+  slot: number | null;
+}
+
+export interface Player {
+  x: number;
+  z: number;
+  y: number;
+  yaw: number;
+  health: number;
+  weapons: WeaponId[];
+  weapon: WeaponId;
+  ammo: Record<AmmoId, number>;
+  armor: { id: ArmorId; durability: number } | null;
+  pack: PackItem[];
+  cooldown: number;
+  stim: number;
+  // Seconds left of the red flash after a hit and of the weapon's firing frame.
+  hurt: number;
+  kick: number;
+  walked: number;
+}
+
+export interface Enemy {
+  id: number;
+  kind: EnemyId;
+  def: EnemyDef;
+  x: number;
+  z: number;
+  y: number;
+  health: number;
+  ai: EnemySnapshot;
+  timer: number;
+  special: number;
+  unseen: number;
+  flash: number;
+  age: number;
+}
+
+export interface Projectile {
+  x: number;
+  z: number;
+  y: number;
+  vx: number;
+  vz: number;
+  damage: number;
+  friendly: boolean;
+  struck: Set<number>;
+}
+
+export interface Door {
+  spawn: DoorSpawn;
+  state: DoorSnapshot;
+  open: number;
+  timer: number;
+}
+
+export interface World {
+  index: number;
+  level: Level;
+  player: Player;
+  enemies: Enemy[];
+  projectiles: Projectile[];
+  doors: Map<number, Door>;
+  crates: Set<number>;
+  pickups: Spawn<ItemId>[];
+  killed: number[];
+  taken: number[];
+  seen: Uint8Array;
+  flow: Int16Array;
+  flowCell: number;
+  kills: number;
+  seconds: number;
+  message: string;
+  messageTime: number;
+  spawned: number;
+  over: boolean;
+  events: GameEvent[];
+}
+
+const PLAYER_RADIUS = 0.25;
+const PLAYER_SPEED = 3.6;
+const EYE = 1.1;
+const DOOR_SECONDS = 0.45;
+
+const cell = (level: Level, x: number, z: number) =>
+  Math.floor(z) * level.width + Math.floor(x);
+
+export function newPlayer(): PlayerSave {
+  return {
+    x: 0,
+    z: 0,
+    yaw: 0,
+    health: MAX_HEALTH,
+    weapons: ['cutter'],
+    weapon: 'cutter',
+    ammo: { rivets: 0, shells: 0, cells: 0 },
+    armor: null,
+    pack: []
+  };
+}
+
+// A saved game restores its level as it was; without one the player arrives at the level's start.
+export function createWorld(
+  index: number,
+  carried: PlayerSave,
+  save: SaveGame | null
+): World {
+  const level = parseLevel(LEVELS[index]);
+  const killed = save ? [...save.killed] : [];
+  const taken = save ? [...save.taken] : [];
+  const unlocked = new Set(save?.unlocked);
+  const from = save?.player ?? { ...carried, ...level.start, yaw: 0 };
+
+  const seen = new Uint8Array(level.width * level.depth);
+  if (save)
+    [...save.seen].forEach((flag, i) => (seen[i] = flag === '1' ? 1 : 0));
+
+  const world: World = {
+    index,
+    level,
+    player: {
+      ...from,
+      weapons: [...from.weapons],
+      ammo: { ...from.ammo },
+      armor: from.armor && { ...from.armor },
+      pack: [...from.pack],
+      y: level.floor[cell(level, from.x, from.z)],
+      cooldown: 0,
+      stim: 0,
+      hurt: 0,
+      kick: 0,
+      walked: 0
+    },
+    enemies: level.enemies
+      .filter((spawn) => !killed.includes(spawn.id))
+      .map((spawn) =>
+        spawnEnemy(level, spawn.id, spawn.kind, spawn.x, spawn.z)
+      ),
+    projectiles: [],
+    doors: new Map(
+      level.doors.map((spawn) => [
+        spawn.id,
+        {
+          spawn,
+          state: newDoor(spawn.key !== null && !unlocked.has(spawn.id)),
+          open: 0,
+          timer: 0
+        }
+      ])
+    ),
+    // Terminals stand on the floor like crates, so both block the way.
+    crates: new Set(
+      [...level.crates, ...level.terminals].map((thing) =>
+        cell(level, thing.x, thing.z)
+      )
+    ),
+    pickups: level.pickups.filter((spawn) => !taken.includes(spawn.id)),
+    killed,
+    taken,
+    seen,
+    flow: new Int16Array(level.width * level.depth),
+    flowCell: -1,
+    kills: save?.kills ?? 0,
+    seconds: save?.seconds ?? 0,
+    message: '',
+    messageTime: 0,
+    spawned: 0,
+    over: false,
+    events: []
+  };
+  look(world);
+  return world;
+}
+
+export function toSave(world: World): SaveGame {
+  const { player } = world;
+  return {
+    version: 1,
+    level: world.index,
+    player: {
+      x: player.x,
+      z: player.z,
+      yaw: player.yaw,
+      health: player.health,
+      weapons: [...player.weapons],
+      weapon: player.weapon,
+      ammo: { ...player.ammo },
+      armor: player.armor && { ...player.armor },
+      pack: [...player.pack]
+    },
+    killed: [...world.killed],
+    taken: [...world.taken],
+    unlocked: [...world.doors.values()]
+      .filter((door) => door.spawn.key && door.state.value !== 'locked')
+      .map((door) => door.spawn.id),
+    seen: Array.from(world.seen, (flag) => (flag ? '1' : '0')).join(''),
+    kills: world.kills,
+    seconds: Math.round(world.seconds)
+  };
+}
+
+function spawnEnemy(
+  level: Level,
+  id: number,
+  kind: EnemyId,
+  x: number,
+  z: number
+): Enemy {
+  return {
+    id,
+    kind,
+    def: ENEMIES[kind],
+    x,
+    z,
+    y: level.floor[cell(level, x, z)],
+    health: ENEMIES[kind].health,
+    ai: newEnemy(),
+    timer: 0,
+    special: 6,
+    unseen: 0,
+    flash: 0,
+    age: 0
+  };
+}
+
+export const isAlive = (enemy: Enemy) => enemy.ai.value !== 'dead';
+
+export const isEnraged = (enemy: Enemy) =>
+  enemy.def.boss && enemy.health < enemy.def.health / 2;
+
+export const bossOf = (world: World) =>
+  world.enemies.find((enemy) => enemy.def.boss && isAlive(enemy));
+
+export const packCount = (pack: readonly PackItem[]) =>
+  pack.filter((item) => !item.startsWith('key-')).length;
+
+function say(world: World, text: string) {
+  world.message = text;
+  world.messageTime = 3;
+}
+
+function sound(world: World, name: SoundName) {
+  world.events.push({ type: 'sound', name });
+}
+
+function doorShut(world: World, id: number) {
+  const door = world.doors.get(id);
+  return door !== undefined && door.open < 0.9;
+}
+
+function solidCell(world: World, x: number, z: number) {
+  if (isWall(world.level, x, z)) return true;
+  const id = cell(world.level, x, z);
+  return world.crates.has(id) || doorShut(world, id);
+}
+
+function blocked(world: World, x: number, z: number, y: number, r: number) {
+  for (const [dx, dz] of [
+    [-r, -r],
+    [r, -r],
+    [-r, r],
+    [r, r]
+  ]) {
+    if (solidCell(world, x + dx, z + dz)) return true;
+    if (world.level.floor[cell(world.level, x + dx, z + dz)] - y > STEP) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function move(
+  world: World,
+  body: { x: number; z: number; y: number },
+  dx: number,
+  dz: number,
+  radius: number,
+  dt: number
+) {
+  if (!blocked(world, body.x + dx, body.z, body.y, radius)) body.x += dx;
+  if (!blocked(world, body.x, body.z + dz, body.y, radius)) body.z += dz;
+
+  const ground = world.level.floor[cell(world.level, body.x, body.z)];
+  body.y =
+    ground > body.y
+      ? Math.min(ground, body.y + 5 * dt)
+      : Math.max(ground, body.y - 9 * dt);
+}
+
+// Distance along a ray to the first wall, crate or shut door, capped at `max`.
+function castWall(
+  world: World,
+  x: number,
+  z: number,
+  dx: number,
+  dz: number,
+  max: number
+) {
+  let cx = Math.floor(x);
+  let cz = Math.floor(z);
+  const stepX = dx > 0 ? 1 : -1;
+  const stepZ = dz > 0 ? 1 : -1;
+  const deltaX = dx === 0 ? Infinity : Math.abs(1 / dx);
+  const deltaZ = dz === 0 ? Infinity : Math.abs(1 / dz);
+  let sideX = dx === 0 ? Infinity : (dx > 0 ? cx + 1 - x : x - cx) * deltaX;
+  let sideZ = dz === 0 ? Infinity : (dz > 0 ? cz + 1 - z : z - cz) * deltaZ;
+  let distance = 0;
+
+  while (distance < max) {
+    if (sideX < sideZ) {
+      distance = sideX;
+      sideX += deltaX;
+      cx += stepX;
+    } else {
+      distance = sideZ;
+      sideZ += deltaZ;
+      cz += stepZ;
+    }
+    if (solidCell(world, cx + 0.5, cz + 0.5)) return Math.min(distance, max);
+  }
+  return max;
+}
+
+function sees(world: World, ax: number, az: number, bx: number, bz: number) {
+  const distance = Math.hypot(bx - ax, bz - az);
+  if (distance < 0.01) return true;
+  return (
+    castWall(
+      world,
+      ax,
+      az,
+      (bx - ax) / distance,
+      (bz - az) / distance,
+      distance
+    ) >= distance
+  );
+}
+
+function look(world: World) {
+  const { level, player } = world;
+  const px = Math.floor(player.x);
+  const pz = Math.floor(player.z);
+  for (let z = pz - 4; z <= pz + 4; z++) {
+    for (let x = px - 4; x <= px + 4; x++) {
+      if (x < 0 || z < 0 || x >= level.width || z >= level.depth) continue;
+      const id = z * level.width + x;
+      if (world.seen[id]) continue;
+      // A wall is seen when the cell in front of it is, so look at the near face.
+      const tx = x + 0.5 + Math.sign(px - x) * 0.6;
+      const tz = z + 0.5 + Math.sign(pz - z) * 0.6;
+      if (sees(world, player.x, player.z, tx, tz)) world.seen[id] = 1;
+    }
+  }
+}
+
+// Steps to the player from every cell, through unlocked doors, for Vharn that cannot see the player.
+function chart(world: World) {
+  const { level, flow, player } = world;
+  const start = cell(level, player.x, player.z);
+  if (start === world.flowCell) return;
+  world.flowCell = start;
+  flow.fill(-1);
+  flow[start] = 0;
+  const queue = [start];
+
+  for (let head = 0; head < queue.length; head++) {
+    const id = queue[head];
+    for (const next of [id - 1, id + 1, id - level.width, id + level.width]) {
+      if (next < 0 || next >= flow.length || flow[next] >= 0) continue;
+      if (level.walls[next] || world.crates.has(next)) continue;
+      if (world.doors.get(next)?.state.value === 'locked') continue;
+      if (Math.abs(level.floor[next] - level.floor[id]) > STEP) continue;
+      flow[next] = flow[id] + 1;
+      queue.push(next);
+    }
+  }
+}
+
+function harm(world: World, damage: number) {
+  const { player } = world;
+  let taken = damage;
+
+  if (player.armor) {
+    const absorbed = damage * ARMOR[player.armor.id].absorb;
+    taken -= absorbed;
+    player.armor.durability -= absorbed;
+    if (player.armor.durability <= 0) {
+      say(world, `${ARMOR[player.armor.id].name} is destroyed`);
+      player.armor = null;
+    }
+  }
+
+  player.health = Math.max(0, player.health - taken);
+  player.hurt = 0.35;
+  sound(world, 'hurt');
+}
+
+function wound(world: World, enemy: Enemy, damage: number) {
+  if (!isAlive(enemy)) return;
+  enemy.health -= damage;
+  enemy.flash = 0.12;
+
+  if (enemy.health <= 0) {
+    enemy.ai = nextEnemy(enemy.ai, 'DIE');
+    enemy.age = 0;
+    world.kills++;
+    if (enemy.id < world.level.width * world.level.depth) {
+      world.killed.push(enemy.id);
+    }
+    sound(world, enemy.def.boss ? 'roar' : 'kill');
+    if (enemy.def.boss)
+      say(world, `${enemy.def.name} is dead. The lift is open.`);
+    return;
+  }
+
+  sound(world, 'hit');
+  if (enemy.def.stagger > 0) {
+    enemy.ai = nextEnemy(enemy.ai, 'HURT');
+    if (enemy.ai.value === 'hurt') enemy.timer = enemy.def.stagger;
+  } else if (enemy.ai.value === 'idle') {
+    enemy.ai = nextEnemy(enemy.ai, 'SEE');
+  }
+}
+
+function fire(world: World) {
+  const { player } = world;
+  const weapon = WEAPONS[player.weapon];
+
+  if (weapon.ammo && player.ammo[weapon.ammo] <= 0) {
+    sound(world, 'empty');
+    player.cooldown = 0.3;
+    say(world, `Out of ${weapon.ammo}`);
+    return;
+  }
+  if (weapon.ammo) player.ammo[weapon.ammo]--;
+  player.cooldown = weapon.cooldown;
+  player.kick = 0.12;
+  sound(
+    world,
+    player.weapon === 'cutter'
+      ? 'swing'
+      : player.weapon === 'scatter'
+        ? 'scatter'
+        : player.weapon === 'lance'
+          ? 'lance'
+          : 'shot'
+  );
+
+  if (weapon.projectile) {
+    world.projectiles.push({
+      x: player.x,
+      z: player.z,
+      y: player.y + EYE - 0.2,
+      vx: Math.sin(player.yaw) * 16,
+      vz: -Math.cos(player.yaw) * 16,
+      damage: weapon.damage,
+      friendly: true,
+      struck: new Set()
+    });
+    return;
+  }
+
+  for (let pellet = 0; pellet < weapon.pellets; pellet++) {
+    const angle = player.yaw + (Math.random() - 0.5) * 2 * weapon.spread;
+    const dx = Math.sin(angle);
+    const dz = -Math.cos(angle);
+    const reach = castWall(world, player.x, player.z, dx, dz, weapon.range);
+    let target: Enemy | undefined;
+    let nearest = reach;
+
+    for (const enemy of world.enemies) {
+      if (!isAlive(enemy)) continue;
+      const ex = enemy.x - player.x;
+      const ez = enemy.z - player.z;
+      const along = ex * dx + ez * dz;
+      if (along < 0 || along > nearest) continue;
+      if (Math.abs(ex * dz - ez * dx) > enemy.def.radius + 0.12) continue;
+      nearest = along;
+      target = enemy;
+    }
+    if (target) wound(world, target, weapon.damage);
+  }
+}
+
+function collect(world: World, pickup: Spawn<ItemId>) {
+  const { player } = world;
+  const kind = pickup.kind;
+
+  const addAmmo = (ammo: AmmoId) => {
+    if (player.ammo[ammo] >= AMMO_MAX[ammo]) return false;
+    player.ammo[ammo] = Math.min(
+      AMMO_MAX[ammo],
+      player.ammo[ammo] + AMMO_PICKUP[ammo]
+    );
+    return true;
+  };
+
+  if (kind.startsWith('ammo-')) {
+    if (!addAmmo(kind.slice(5) as AmmoId)) return false;
+  } else if (kind in WEAPONS) {
+    const weapon = kind as WeaponId;
+    const ammo = WEAPONS[weapon].ammo;
+    const owned = player.weapons.includes(weapon);
+    if (owned && !(ammo && addAmmo(ammo))) return false;
+    if (!owned) {
+      player.weapons.push(weapon);
+      player.weapon = weapon;
+      if (ammo) addAmmo(ammo);
+    }
+  } else if (kind.startsWith('key-')) {
+    player.pack.push(kind as PackItem);
+  } else if (kind in ARMOR && !player.armor) {
+    const armor = kind as ArmorId;
+    player.armor = { id: armor, durability: ARMOR[armor].durability };
+  } else {
+    if (packCount(player.pack) >= PACK_SLOTS) {
+      if (world.messageTime <= 0) say(world, 'Your pack is full');
+      return false;
+    }
+    player.pack.push(kind as PackItem);
+  }
+
+  say(world, ITEM_NAMES[kind]);
+  sound(world, 'pickup');
+  return true;
+}
+
+function updateDoors(world: World, dt: number) {
+  const { player } = world;
+
+  for (const door of world.doors.values()) {
+    const near = (x: number, z: number, reach: number) =>
+      Math.hypot(door.spawn.x - x, door.spawn.z - z) < reach;
+    const playerNear = near(player.x, player.z, 1.3);
+    const vharnNear = world.enemies.some(
+      (enemy) =>
+        isAlive(enemy) &&
+        enemy.ai.value !== 'idle' &&
+        near(enemy.x, enemy.z, 1.3)
+    );
+    const before = door.state.value;
+
+    if (before === 'locked' && playerNear) {
+      const key = `key-${door.spawn.key}` as PackItem;
+      if (player.pack.includes(key)) {
+        door.state = nextDoor(door.state, 'UNLOCK');
+        say(world, `${ITEM_NAMES[key]} accepted`);
+      } else if (world.messageTime <= 0) {
+        say(world, `Locked. Needs the ${ITEM_NAMES[key]}.`);
+        sound(world, 'denied');
+      }
+    } else if (before === 'closed' && (playerNear || vharnNear)) {
+      door.state = nextDoor(door.state, 'OPEN');
+    } else if (before === 'opening') {
+      door.open = Math.min(1, door.open + dt / DOOR_SECONDS);
+      if (door.open === 1) {
+        door.state = nextDoor(door.state, 'DONE');
+        door.timer = 2.5;
+      }
+    } else if (before === 'open') {
+      door.timer -= dt;
+      if (door.timer <= 0) door.state = nextDoor(door.state, 'TIMER');
+    } else if (before === 'closing') {
+      if (playerNear || vharnNear) {
+        door.state = nextDoor(door.state, 'BLOCKED');
+      } else {
+        door.open = Math.max(0, door.open - dt / DOOR_SECONDS);
+        if (door.open === 0) door.state = nextDoor(door.state, 'DONE');
+      }
+    }
+
+    if (before !== 'opening' && door.state.value === 'opening') {
+      sound(world, 'door');
+    }
+  }
+}
+
+function spit(world: World, enemy: Enemy, angle: number, speed: number) {
+  world.projectiles.push({
+    x: enemy.x,
+    z: enemy.z,
+    y: enemy.y + enemy.def.height * 0.6,
+    vx: Math.sin(angle) * speed,
+    vz: -Math.cos(angle) * speed,
+    damage: enemy.def.damage,
+    friendly: false,
+    struck: new Set()
+  });
+}
+
+function unleash(world: World, enemy: Enemy) {
+  const enraged = isEnraged(enemy);
+  sound(world, 'roar');
+
+  if (enemy.kind === 'warden') {
+    for (let i = 0; i < (enraged ? 3 : 2); i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const x = enemy.x + Math.sin(angle) * 1.4;
+      const z = enemy.z + Math.cos(angle) * 1.4;
+      if (blocked(world, x, z, enemy.y, 0.3)) continue;
+      const brood = spawnEnemy(
+        world.level,
+        world.level.width * world.level.depth + world.spawned++,
+        'skitter',
+        x,
+        z
+      );
+      brood.ai = nextEnemy(brood.ai, 'SEE');
+      world.enemies.push(brood);
+    }
+    return;
+  }
+
+  const count = enraged ? 18 : 11;
+  const offset = Math.random() * Math.PI;
+  for (let i = 0; i < count; i++) {
+    spit(world, enemy, offset + (i / count) * Math.PI * 2, 5);
+  }
+}
+
+function updateEnemy(world: World, enemy: Enemy, dt: number) {
+  const { player } = world;
+  const { def } = enemy;
+  enemy.age += dt;
+  enemy.flash = Math.max(0, enemy.flash - dt);
+  if (!isAlive(enemy)) return;
+
+  const dx = player.x - enemy.x;
+  const dz = player.z - enemy.z;
+  const distance = Math.hypot(dx, dz);
+  const inSight =
+    distance < def.sight && sees(world, enemy.x, enemy.z, player.x, player.z);
+  const send = (type: Parameters<typeof nextEnemy>[1], timer = 0) => {
+    enemy.ai = nextEnemy(enemy.ai, type);
+    enemy.timer = timer;
+  };
+  enemy.timer -= dt;
+
+  switch (enemy.ai.value) {
+    case 'idle':
+    case 'search':
+      if (inSight) {
+        send('SEE');
+        sound(world, def.boss ? 'roar' : 'alert');
+      } else if (enemy.ai.value === 'search' && enemy.timer <= 0) {
+        send('TIMER');
+      }
+      return;
+
+    case 'chase': {
+      enemy.unseen = inSight ? 0 : enemy.unseen + dt;
+      if (enemy.unseen > 6) return send('LOST', 3);
+      if (inSight && distance < def.reach) return send('IN_REACH', def.windup);
+
+      enemy.special -= dt;
+      if (def.boss && enemy.special <= 0 && inSight) {
+        enemy.special = isEnraged(enemy) ? 5 : 8;
+        return send('SPECIAL', 0.9);
+      }
+
+      let tx = dx;
+      let tz = dz;
+      if (!inSight) {
+        const here = cell(world.level, enemy.x, enemy.z);
+        let best = world.flow[here];
+        if (best < 0) return;
+        for (const next of [
+          here - 1,
+          here + 1,
+          here - world.level.width,
+          here + world.level.width
+        ]) {
+          if (world.flow[next] >= 0 && world.flow[next] < best) {
+            best = world.flow[next];
+            tx = (next % world.level.width) + 0.5 - enemy.x;
+            tz = Math.floor(next / world.level.width) + 0.5 - enemy.z;
+          }
+        }
+      }
+      const length = Math.hypot(tx, tz);
+      if (length < 0.05 || distance < def.radius + PLAYER_RADIUS + 0.1) return;
+      const speed = def.speed * (isEnraged(enemy) ? 1.4 : 1) * dt;
+      move(
+        world,
+        enemy,
+        (tx / length) * speed,
+        (tz / length) * speed,
+        def.radius,
+        dt
+      );
+      return;
+    }
+
+    case 'windup':
+      if (enemy.timer > 0) return;
+      send('TIMER', 0.15);
+      if (def.ranged) {
+        sound(world, 'spit');
+        const aim = Math.atan2(dx, -dz);
+        spit(world, enemy, aim, 7);
+        if (isEnraged(enemy)) {
+          spit(world, enemy, aim - 0.25, 7);
+          spit(world, enemy, aim + 0.25, 7);
+        }
+      } else if (inSight && distance < def.reach + 0.35) {
+        harm(world, def.damage);
+      }
+      return;
+
+    case 'special':
+      if (enemy.timer > 0) return;
+      send('TIMER', 0.3);
+      unleash(world, enemy);
+      return;
+
+    case 'strike':
+    case 'unleash':
+      if (enemy.timer <= 0) send('TIMER', def.recover);
+      return;
+
+    case 'recover':
+    case 'hurt':
+      if (enemy.timer <= 0) send('TIMER');
+      return;
+  }
+}
+
+function updateProjectiles(world: World, dt: number) {
+  const { player } = world;
+
+  world.projectiles = world.projectiles.filter((shot) => {
+    shot.x += shot.vx * dt;
+    shot.z += shot.vz * dt;
+    if (solidCell(world, shot.x, shot.z)) return false;
+
+    if (!shot.friendly) {
+      if (Math.hypot(shot.x - player.x, shot.z - player.z) > 0.45) return true;
+      harm(world, shot.damage);
+      return false;
+    }
+
+    for (const enemy of world.enemies) {
+      if (shot.struck.has(enemy.id) || !isAlive(enemy)) continue;
+      if (
+        Math.hypot(shot.x - enemy.x, shot.z - enemy.z) <
+        enemy.def.radius + 0.3
+      ) {
+        shot.struck.add(enemy.id);
+        wound(world, enemy, shot.damage);
+      }
+    }
+    return true;
+  });
+}
+
+export function step(world: World, input: Input, dt: number) {
+  if (world.over) return;
+  const { player, level } = world;
+
+  world.seconds += dt;
+  world.messageTime = Math.max(0, world.messageTime - dt);
+  player.cooldown = Math.max(0, player.cooldown - dt);
+  player.stim = Math.max(0, player.stim - dt);
+  player.hurt = Math.max(0, player.hurt - dt);
+  player.kick = Math.max(0, player.kick - dt);
+
+  player.yaw += input.turn;
+  const length = Math.hypot(input.forward, input.strafe);
+  if (length > 0) {
+    const speed =
+      (PLAYER_SPEED * (player.stim > 0 ? 1.35 : 1) * dt) / Math.max(1, length);
+    const sin = Math.sin(player.yaw);
+    const cos = Math.cos(player.yaw);
+    move(
+      world,
+      player,
+      (sin * input.forward + cos * input.strafe) * speed,
+      (-cos * input.forward + sin * input.strafe) * speed,
+      PLAYER_RADIUS,
+      dt
+    );
+    player.walked += length * speed;
+  } else {
+    move(world, player, 0, 0, PLAYER_RADIUS, dt);
+  }
+
+  if (input.slot !== null) {
+    const wanted = player.weapons.find((id) => WEAPONS[id].slot === input.slot);
+    if (wanted) player.weapon = wanted;
+  }
+  if (input.fire && player.cooldown === 0) fire(world);
+
+  if (
+    input.use &&
+    level.terminals.some(
+      (terminal) =>
+        Math.hypot(terminal.x - player.x, terminal.z - player.z) < 1.5
+    )
+  ) {
+    world.events.push({ type: 'save' });
+  }
+
+  chart(world);
+  look(world);
+  updateDoors(world, dt);
+  for (const enemy of world.enemies) updateEnemy(world, enemy, dt);
+  updateProjectiles(world, dt);
+
+  world.pickups = world.pickups.filter((pickup) => {
+    if (Math.hypot(pickup.x - player.x, pickup.z - player.z) > 0.7) return true;
+    if (!collect(world, pickup)) return true;
+    world.taken.push(pickup.id);
+    return false;
+  });
+
+  if (player.health <= 0) {
+    world.over = true;
+    world.events.push({ type: 'died' });
+  } else if (
+    Math.hypot(level.exit.x - player.x, level.exit.z - player.z) < 0.7
+  ) {
+    const boss = bossOf(world);
+    if (boss) {
+      if (world.messageTime <= 0) {
+        say(world, `The lift is locked down while ${boss.def.name} lives`);
+      }
+    } else {
+      world.over = true;
+      world.events.push({ type: 'exit' });
+    }
+  }
+}
+
+export function nearTerminal(world: World) {
+  return world.level.terminals.some(
+    (terminal) =>
+      Math.hypot(terminal.x - world.player.x, terminal.z - world.player.z) < 1.5
+  );
+}
+
+export function useItem(world: World, index: number) {
+  const { player } = world;
+  const item = player.pack[index];
+  if (!item || item.startsWith('key-')) return;
+
+  if (item === 'medkit' || item === 'stim') {
+    if (item === 'medkit' && player.health >= MAX_HEALTH) {
+      return say(world, 'Health is full');
+    }
+    player.health = Math.min(
+      MAX_HEALTH,
+      player.health + (item === 'medkit' ? MEDKIT_HEAL : STIM_HEAL)
+    );
+    if (item === 'stim') player.stim = STIM_SECONDS;
+  } else if (item === 'vest' || item === 'hardsuit') {
+    player.armor = { id: item, durability: ARMOR[item].durability };
+  }
+  player.pack.splice(index, 1);
+  sound(world, 'pickup');
+}
+
+export function dropItem(world: World, index: number) {
+  const item = world.player.pack[index];
+  if (item && !item.startsWith('key-')) world.player.pack.splice(index, 1);
+}
+
+export function selectWeapon(world: World, weapon: WeaponId) {
+  if (world.player.weapons.includes(weapon)) world.player.weapon = weapon;
+}
+
+export { EYE };
