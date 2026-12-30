@@ -13,7 +13,8 @@
   },
   "dependencies": {
     "@8lien/db": "workspace:*",
-    "better-auth": "^1.7.32"
+    "better-auth": "^1.7.32",
+    "effect": "^4.2.2"
   },
   "peerDependencies": {
     "react": "^19.3.1"
