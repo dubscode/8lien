@@ -4,23 +4,36 @@
 
 Join the adventure in 8-bit Alien Escape, a thrilling multiplayer 2D game. Navigate through a space station maze, avoid face huggers and xenomorphs, and survive the challenges. Play as humans, androids, or aliens in this immersive web app built with Next.js and Neon Postgres. This project was created as a submission for [LWJ Web Dev Challenge Hackathon 7: Spooky Apps](https://www.learnwithjason.dev/blog/web-dev-challenge-s1e7-spooky-hackathon).
 
+## The games
+
+- **8lien: Halcyon Deep** (`/play`, sign-in required): a first-person pixel shooter in five decks. Explore a dead
+  station, manage weapons, armor and a pack, and fight the Vharn and their two bosses. The run is saved to your
+  account at the start of each deck and at save terminals.
+- **The maze** (`/maze`): the original 8-bit escape game described above.
+
+The engine is in `packages/game` and imports nothing from Next.js or the sign-in code. Saving goes through one
+`SaveStore` service, so another host, such as a desktop build, can supply its own.
+
 ## Tech Stack
 
 - **Frontend**: Next.js, React, Tailwind CSS
+- **Game**: three.js for rendering, XState for game flow, doors and enemy behavior, Effect for services, schemas and typed errors
+- **Sign-in**: Better Auth with Google
+- **Repository**: Turborepo with pnpm workspaces
 - **Database**: Neon Postgres with Drizzle ORM
 - **Hosting**: Vercel
 - **AI Assistant**: v0.dev
 
 ## Images
 
-The 8-bit sprites live in `assets/` and are bundled with the app. The repository is the source of truth for them, so keep a copy here even if they are also hosted elsewhere.
+The maze game's 8-bit sprites live in `apps/web/assets/` and are bundled with the app. The art of Halcyon Deep is drawn in code, in `packages/game/src/art.ts`. The repository is the source of truth for them, so keep a copy here even if they are also hosted elsewhere.
 
 ## Getting Started
 
 To run this project locally, follow these steps:
 
 The repository is a Turborepo: the site is in `apps/web`, the database schema and migrations in
-`packages/db`, and the Better Auth setup in `packages/auth`. Run the commands below from the root.
+`packages/db`, the Better Auth setup in `packages/auth`, and the game engine in `packages/game`. Run the commands below from the root.
 
 1. Clone the repository:
 
