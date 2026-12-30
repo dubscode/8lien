@@ -61,7 +61,7 @@ export function Play({ playerName }: { playerName: string }) {
     const onKey = (event: KeyboardEvent) => {
       if (event.code === 'Escape' || event.code === 'KeyP') {
         send({ type: 'PAUSE' });
-      } else if (event.code === 'Tab' || event.code === 'KeyI') {
+      } else if (event.code === 'KeyI' || (event.code === 'Tab' && active)) {
         event.preventDefault();
         send({ type: 'PACK' });
       } else if (event.code === 'KeyM') {

@@ -14,7 +14,7 @@ import {
   WEAPONS,
   flowMachine
 } from '@8lien/game';
-import { ReactNode, useEffect, useRef } from 'react';
+import { KeyboardEvent, ReactNode, useEffect, useRef } from 'react';
 import { gameArt, useHud } from './hud';
 import { portraits } from '@/lib/portraits';
 
@@ -30,16 +30,37 @@ const CHARACTERS = Object.keys(CAST) as CharacterId[];
 const buttonClass =
   'border-2 border-primary/60 bg-black px-4 py-3 text-left text-xs text-white transition-colors hover:border-primary hover:bg-primary/25 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:opacity-50';
 
+const NEXT_KEYS = ['ArrowDown', 'ArrowRight', 'KeyS', 'KeyD'];
+const BACK_KEYS = ['ArrowUp', 'ArrowLeft', 'KeyW', 'KeyA'];
+
 function Panel({
   title,
   children,
-  wide
+  wide,
+  onKey
 }: {
   title: string;
   children: ReactNode;
   wide?: boolean;
+  onKey?: (code: string) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+
+  // The arrow keys and W A S D walk through the choices, so a screen never needs the mouse.
+  const walk = (event: KeyboardEvent<HTMLDivElement>) => {
+    const step = NEXT_KEYS.includes(event.code)
+      ? 1
+      : BACK_KEYS.includes(event.code)
+        ? -1
+        : 0;
+    if (step === 0) return onKey?.(event.code);
+    const choices = [
+      ...event.currentTarget.querySelectorAll<HTMLElement>('button, a')
+    ];
+    const at = choices.indexOf(document.activeElement as HTMLElement);
+    choices[(at + step + choices.length) % choices.length]?.focus();
+    event.preventDefault();
+  };
 
   useEffect(() => {
     ref.current?.querySelector<HTMLElement>('button, a')?.focus();
@@ -51,6 +72,7 @@ function Panel({
         ref={ref}
         role='dialog'
         aria-label={title}
+        onKeyDown={walk}
         className={`flex w-full flex-col gap-4 border-2 border-white/30 bg-black p-5 ${wide ? 'max-w-2xl' : 'max-w-md'}`}
       >
         <h2 className='text-base leading-7 text-teal-300 sm:text-lg'>
@@ -79,10 +101,22 @@ function Pack({ session, send }: { session: Session; send: Send }) {
   const art = gameArt();
   const carried = hud.pack.filter((item) => !item.startsWith('key-')).length;
 
+  const onKey = (code: string) => {
+    const slot = /^Digit[1-5]$/.test(code) ? Number(code.slice(5)) : 0;
+    const weapon = hud.weapons.find((id) => WEAPONS[id].slot === slot);
+    if (weapon) session.pickWeapon(weapon);
+    else if (code === 'KeyH') session.quickUse('medkit');
+    else if (code === 'KeyG') session.quickUse('stim');
+  };
+
   return (
-    <Panel title='Pack' wide>
+    <Panel title='Pack' wide onKey={onKey}>
+      <p className='border-2 border-white/20 p-2 text-[9px] leading-5 text-white/80 pointer-coarse:hidden'>
+        Arrow keys move. Enter chooses. 1 to 5 take a weapon in hand. I or Esc
+        goes back.
+      </p>
       <section aria-label='Weapons' className='flex flex-col gap-2'>
-        <h3 className='text-[10px] text-white/60'>Weapons</h3>
+        <h3 className='text-[10px] text-white/70'>Weapons</h3>
         <div className='grid gap-2 sm:grid-cols-2'>
           {hud.weapons.map((weapon) => {
             const ammo = WEAPONS[weapon].ammo;
@@ -103,7 +137,9 @@ function Pack({ session, send }: { session: Session; send: Send }) {
                   className='pixel-art size-8'
                 />
                 <span className='flex flex-col gap-1'>
-                  <span>{WEAPONS[weapon].name}</span>
+                  <span>
+                    {WEAPONS[weapon].slot}. {WEAPONS[weapon].name}
+                  </span>
                   <span className='text-[9px] text-white/60'>
                     {ITEM_HELP[weapon]}
                     {weapon === hud.weapon ? ' In hand.' : ''}
@@ -348,8 +384,10 @@ export function Screens({
     return (
       <Panel title='Paused'>
         <Copy>
-          Move: W A S D. Turn: mouse or arrow keys. Fire: click or Space.
-          Weapons: 1 to 5. Save at a terminal: E. Pack: I. Map: M.
+          Move: W A S D. Turn: mouse or arrow keys. Fire: click, F or Ctrl.
+          Jump: Space. Crouch: hold C or Shift. Weapons: 1 to 5, Q or the mouse
+          wheel for the next one. Medkit: H. Stim: G. Save at a terminal: E.
+          Pack: I. Map: M.
         </Copy>
         {action('Back to the game', { type: 'RESUME' })}
         {action('Quit to the title', { type: 'QUIT' })}

@@ -109,8 +109,8 @@ export const flowMachine = setup({
           states: {
             active: { on: { PAUSE: 'paused', PACK: 'pack', MAP: 'map' } },
             paused: { on: { RESUME: 'active', PAUSE: 'active' } },
-            pack: { on: { RESUME: 'active', PACK: 'active' } },
-            map: { on: { RESUME: 'active', MAP: 'active' } }
+            pack: { on: { RESUME: 'active', PACK: 'active', PAUSE: 'active' } },
+            map: { on: { RESUME: 'active', MAP: 'active', PAUSE: 'active' } }
           },
           on: {
             DIED: 'dead',

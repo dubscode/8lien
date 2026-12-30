@@ -26,6 +26,7 @@ import {
   PlayerSnapshot,
   PoolSnapshot,
   ShotSnapshot,
+  StanceSnapshot,
   WeaponSnapshot,
   newArm,
   newBody,
@@ -34,13 +35,15 @@ import {
   newOutcome,
   newPool,
   newShot,
+  newStance,
   nextArm,
   nextBody,
   nextDoor,
   nextEnemy,
   nextOutcome,
   nextPool,
-  nextShot
+  nextShot,
+  nextStance
 } from './machines';
 import { DoorSpawn, Level, STEP, Spawn, isWall, parseLevel } from './level';
 import { PackItem, PlayerSave, SaveGame } from './save';
@@ -91,7 +94,11 @@ export interface Input {
   turn: number;
   fire: boolean;
   use: boolean;
+  jump: boolean;
+  crouch: boolean;
   slot: number | null;
+  // Steps through the carried weapons: 1 is the next one, -1 the one before.
+  cycle: number;
 }
 
 export interface Player {
@@ -108,6 +115,7 @@ export interface Player {
   pack: PackItem[];
   body: PlayerSnapshot;
   arm: WeaponSnapshot;
+  stance: StanceSnapshot;
   walked: number;
 }
 
@@ -157,6 +165,10 @@ export interface Pool {
 
 const POOL_DAMAGE = 6;
 const POOL_TICK = 0.5;
+// Height above the floor at which acid no longer reaches the player.
+const POOL_CLEAR = 0.15;
+// Height above the floor that a crouch gets under.
+const DUCK_UNDER = 0.7;
 
 export interface World {
   index: number;
@@ -239,6 +251,7 @@ export const createWorld = Effect.fn('createWorld')(function* (
       y: level.floor[cell(level, from.x, from.z)],
       body: newBody(),
       arm: newArm(),
+      stance: newStance(),
       walked: 0
     },
     enemies: level.enemies
@@ -612,7 +625,10 @@ const fire = Effect.fnUntraced(function* (world: World) {
   }
 
   for (let pellet = 0; pellet < weapon.pellets; pellet++) {
-    const angle = player.yaw + ((yield* Random.next) - 0.5) * 2 * weapon.spread;
+    // A crouch steadies the aim.
+    const spread =
+      weapon.spread * (player.stance.value === 'crouching' ? 0.5 : 1);
+    const angle = player.yaw + ((yield* Random.next) - 0.5) * 2 * spread;
     const dx = Math.sin(angle);
     const dz = -Math.cos(angle);
     const reach = castWall(world, player.x, player.z, dx, dz, weapon.range);
@@ -898,6 +914,10 @@ const updateProjectiles = Effect.fnUntraced(function* (
       shot.state = nextShot(shot.state);
     } else if (!shot.friendly) {
       if (Math.hypot(shot.x - player.x, shot.z - player.z) > 0.45) continue;
+      // A shot aimed at a standing head passes over a crouch.
+      if (player.stance.context.duck > 0.5 && shot.y - player.y > DUCK_UNDER) {
+        continue;
+      }
       yield* harm(world, shot.damage);
       shot.state = nextShot(shot.state);
     } else {
@@ -943,6 +963,7 @@ const updatePools = Effect.fnUntraced(function* (world: World, dt: number) {
 
   if (
     player.body.context.burn === 0 &&
+    player.stance.context.air < POOL_CLEAR &&
     world.pools.some(
       (pool) =>
         Math.abs(pool.y - player.y) < STEP &&
@@ -965,12 +986,20 @@ export const step = Effect.fnUntraced(function* (input: Input, dt: number) {
   world.messageTime = Math.max(0, world.messageTime - dt);
   player.body = nextBody(player.body, { type: 'TICK', dt });
   player.arm = nextArm(player.arm, { type: 'TICK', dt });
+  player.stance = nextStance(player.stance, {
+    dt,
+    jump: input.jump,
+    crouch: input.crouch
+  });
 
   player.yaw += input.turn;
   const length = Math.hypot(input.forward, input.strafe);
   if (length > 0) {
     const speed =
-      (PLAYER_SPEED * (player.body.context.stim > 0 ? 1.35 : 1) * dt) /
+      (PLAYER_SPEED *
+        (player.body.context.stim > 0 ? 1.35 : 1) *
+        (player.stance.value === 'crouching' ? 0.5 : 1) *
+        dt) /
       Math.max(1, length);
     const sin = Math.sin(player.yaw);
     const cos = Math.cos(player.yaw);
@@ -990,6 +1019,13 @@ export const step = Effect.fnUntraced(function* (input: Input, dt: number) {
   if (input.slot !== null) {
     const wanted = player.weapons.find((id) => WEAPONS[id].slot === input.slot);
     if (wanted) player.weapon = wanted;
+  }
+  if (input.cycle !== 0) {
+    const owned = [...player.weapons].sort(
+      (a, b) => WEAPONS[a].slot - WEAPONS[b].slot
+    );
+    const at = owned.indexOf(player.weapon) + Math.sign(input.cycle);
+    player.weapon = owned[(at + owned.length) % owned.length];
   }
   if (input.fire && player.arm.value === 'ready') yield* fire(world);
   if (input.use && nearTerminal(world)) yield* report({ type: 'save' });
@@ -1030,6 +1066,10 @@ export function nearTerminal(world: World) {
       Math.hypot(terminal.x - world.player.x, terminal.z - world.player.z) < 1.5
   );
 }
+
+// How far the eye sits above the floor the player stands on.
+export const eyeHeight = ({ stance }: Player) =>
+  EYE + stance.context.air - stance.context.duck * 0.5;
 
 export const useItem = Effect.fn('useItem')(function* (index: number) {
   const world = yield* Game;

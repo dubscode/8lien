@@ -5,6 +5,7 @@ import {
   ArmorId,
   CharacterId,
   EnemyId,
+  ITEM_NAMES,
   WEAPONS,
   WeaponId
 } from './content';
@@ -47,6 +48,7 @@ export interface Hud {
   firing: boolean;
   hurt: boolean;
   stim: boolean;
+  crouched: boolean;
   atTerminal: boolean;
 }
 
@@ -69,7 +71,10 @@ const KEYS: Record<string, keyof typeof HELD> = {
   KeyD: 'right',
   ArrowLeft: 'turnLeft',
   ArrowRight: 'turnRight',
-  Space: 'fire',
+  Space: 'jump',
+  KeyC: 'crouch',
+  ShiftLeft: 'crouch',
+  KeyF: 'fire',
   ControlLeft: 'fire'
 };
 
@@ -80,7 +85,9 @@ const HELD = {
   right: false,
   turnLeft: false,
   turnRight: false,
-  fire: false
+  fire: false,
+  jump: false,
+  crouch: false
 };
 
 const PACK_REFUSALS: Record<PackError['reason'], string> = {
@@ -133,7 +140,14 @@ const loopMachine = setup({
 
 // Runs one level: reads the controls, steps the world and draws it, and reports what happened.
 export class Session {
-  private readonly touch = { forward: 0, strafe: 0, turn: 0, fire: false };
+  private readonly touch = {
+    forward: 0,
+    strafe: 0,
+    turn: 0,
+    fire: false,
+    jump: false,
+    crouch: false
+  };
 
   private readonly renderer: Renderer;
   private readonly sounds = new Sounds();
@@ -145,6 +159,7 @@ export class Session {
   private turn = 0;
   private use = false;
   private slot: number | null = null;
+  private cycle = 0;
   private view: Hud | null = null;
   private viewKey = '';
 
@@ -175,6 +190,13 @@ export class Session {
         else void canvas.requestPointerLock();
       },
       { signal }
+    );
+    window.addEventListener(
+      'wheel',
+      (event) => {
+        if (this.running) this.cycle = Math.sign(event.deltaY);
+      },
+      { signal, passive: true }
     );
     window.addEventListener('mouseup', () => (this.held.fire = false), {
       signal
@@ -241,6 +263,12 @@ export class Session {
       this.use = true;
     } else if (down && /^Digit[1-5]$/.test(event.code)) {
       this.slot = Number(event.code.slice(5));
+    } else if (down && event.code === 'KeyQ') {
+      this.cycle = 1;
+    } else if (down && event.code === 'KeyH') {
+      this.quickUse('medkit');
+    } else if (down && event.code === 'KeyG') {
+      this.quickUse('stim');
     }
   }
 
@@ -273,8 +301,12 @@ export class Session {
           dt,
       fire: held.fire || touch.fire,
       use: this.use,
-      slot: this.slot
+      jump: held.jump || touch.jump,
+      crouch: held.crouch || touch.crouch,
+      slot: this.slot,
+      cycle: this.cycle
     };
+    this.cycle = 0;
     this.turn = 0;
     this.use = false;
     this.slot = null;
@@ -320,6 +352,7 @@ export class Session {
       firing: player.arm.value === 'firing',
       hurt: player.body.value === 'hurt',
       stim: player.body.context.stim > 0,
+      crouched: player.stance.value === 'crouching',
       atTerminal: nearTerminal(world)
     };
     const key = JSON.stringify(next);
@@ -341,12 +374,30 @@ export class Session {
     Object.assign(this.touch, change);
   }
 
+  // Whether the on-screen crouch button is switched on.
+  crouching() {
+    return this.touch.crouch;
+  }
+
   pressUse() {
     this.use = true;
   }
 
   pickWeapon(weapon: WeaponId) {
     if (this.world) this.play(selectWeapon(weapon), this.world);
+    this.publish();
+  }
+
+  // Uses the first medkit or stim in the pack, without opening it.
+  quickUse(item: 'medkit' | 'stim') {
+    const world = this.world;
+    if (!world) return;
+    const index = world.player.pack.indexOf(item);
+    if (index >= 0) return this.useItem(index);
+    this.play(
+      say(world, `No ${ITEM_NAMES[item].toLowerCase()} in the pack`),
+      world
+    );
     this.publish();
   }
 

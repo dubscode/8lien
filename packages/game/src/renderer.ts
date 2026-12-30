@@ -10,7 +10,7 @@ import {
   shotSheet
 } from './art';
 import { CEILING, Level, Theme } from './level';
-import { EYE, Enemy, World, isAlive } from './world';
+import { Enemy, World, eyeHeight, isAlive } from './world';
 
 import { ENEMY_KINDS, EnemyId } from './content';
 import { poolSize } from './machines';
@@ -340,7 +340,11 @@ export class Renderer {
   draw(world: World) {
     const { player } = world;
     const bob = Math.sin(player.walked * 2.2) * 0.04;
-    this.camera.position.set(player.x, player.y + EYE + bob, player.z);
+    this.camera.position.set(
+      player.x,
+      player.y + eyeHeight(player) + bob,
+      player.z
+    );
     this.camera.rotation.set(0, -player.yaw, 0);
     this.lantern.position.copy(this.camera.position);
 
