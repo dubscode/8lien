@@ -33,11 +33,18 @@ To run this project locally, follow these steps:
    ```
 
 3. Set up environment variables:
-   Copy `.env.example` to `.env.local` and set the Neon connection string:
+   Copy `.env.example` to `.env.local` and set the Neon connection string and the sign-in values:
 
    ```
    DATABASE_URL=your_neon_connection_string
+   BETTER_AUTH_SECRET=output_of_openssl_rand_base64_32
+   BETTER_AUTH_URL=http://localhost:3000
+   GOOGLE_CLIENT_ID=your_google_oauth_client_id
+   GOOGLE_CLIENT_SECRET=your_google_oauth_client_secret
    ```
+
+   The Google OAuth client (type Web application) needs the redirect URI
+   `http://localhost:3000/api/auth/callback/google`. The game works signed out without the Google values.
 
 4. Create the database tables and start the development server:
 
