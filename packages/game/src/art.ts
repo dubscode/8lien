@@ -1,7 +1,7 @@
 import { EnemyId, ItemId, WeaponId } from './content';
 import { Pix, mulberry, sheet, tint } from './pix';
+import { VHARN_KINDS, vharn } from './vharn';
 
-// The Vharn are drawn in teal shell and violet flesh with amber eyes and pale crystal growths.
 const C = {
   ink: 0x0b0a12,
   steel: 0x4a5a6e,
@@ -210,188 +210,6 @@ function tile(name: TileName): Pix {
   return p;
 }
 
-// Poses: 0 and 1 walk, 2 attack, 3 dead.
-type Pose = 0 | 1 | 2 | 3;
-
-function eyes(p: Pix, points: readonly (readonly [number, number])[]) {
-  for (const [x, y] of points) {
-    p.rect(x, y, 2, 2, C.amber);
-    p.set(x, y, C.white);
-  }
-}
-
-function remains(p: Pix, flesh: number, shell: number) {
-  p.disc(32, 58, 22, 4, tint(flesh, 0.6));
-  p.disc(24, 56, 8, 3, shell);
-  p.disc(40, 57, 9, 3, flesh);
-  p.tri(18, 56, 12, 48, 22, 54, C.crystal);
-}
-
-const VHARN: Record<EnemyId, (p: Pix, pose: Pose) => void> = {
-  // A low six-legged crawler with a crystal ridge on its back.
-  skitter(p, pose) {
-    if (pose === 3) return remains(p, C.violetDark, C.tealDark);
-    const lift = pose === 2 ? -8 : 0;
-    const swing = pose === 1 ? 3 : -3;
-    for (const [i, hip] of [22, 26, 30].entries()) {
-      const foot = 60 - (i === 1 ? Math.abs(swing) : 0);
-      p.line(
-        hip,
-        50 + lift,
-        8 + i * 5 + (i % 2 ? swing : -swing),
-        foot,
-        C.tealDark,
-        2
-      );
-    }
-    p.disc(32, 50 + lift, 15, 8, C.teal);
-    p.disc(32, 53 + lift, 11, 5, C.violet);
-    p.tri(32, 30 + lift, 26, 46 + lift, 32, 46 + lift, C.crystal);
-    p.tri(22, 36 + lift, 19, 46 + lift, 26, 46 + lift, C.crystal);
-    if (pose === 2) {
-      p.tri(24, 56 + lift, 20, 64 + lift, 28, 58 + lift, C.white);
-    }
-    p.mirror();
-    eyes(p, [
-      [26, 50 + lift],
-      [31, 48 + lift],
-      [36, 50 + lift]
-    ]);
-  },
-
-  // A tall three-legged hunter with a fan of crystal blades for a head.
-  stalker(p, pose) {
-    if (pose === 3) return remains(p, C.violet, C.teal);
-    const stride = pose === 1 ? 4 : -4;
-    p.line(32, 40, 32 + stride, 62, C.tealDark, 3);
-    p.line(28, 38, 14 - stride, 62, C.tealDark, 3);
-    p.disc(32, 30, 8, 13, C.teal);
-    p.disc(32, 34, 5, 8, C.violet);
-    for (const [tipX, tipY] of [
-      [14, 6],
-      [22, 2],
-      [32, 0]
-    ]) {
-      p.tri(tipX, tipY, 28, 20, 32, 16, C.crystal);
-    }
-    const reach = pose === 2 ? 8 : 26;
-    p.line(25, 26, 12, reach + 12, C.violetDark, 3);
-    p.tri(12, reach + 12, 6, reach, 10, reach + 16, C.white);
-    p.mirror();
-    p.line(32, 40, 32 + stride, 62, C.tealDark, 3);
-    eyes(p, [
-      [28, 20],
-      [34, 20],
-      [31, 24],
-      [31, 17]
-    ]);
-  },
-
-  // A swollen sac on short legs that throws acid from three glowing throats.
-  spitter(p, pose) {
-    if (pose === 3) return remains(p, C.violet, C.acid);
-    const swell = pose === 2 ? 3 : 0;
-    const shift = pose === 1 ? 2 : -2;
-    p.line(22, 52, 16 + shift, 62, C.tealDark, 3);
-    p.line(28, 54, 26 - shift, 62, C.tealDark, 3);
-    p.disc(32, 36, 17 + swell, 18 + swell, C.violet);
-    p.disc(32, 30, 12, 10, C.violetDark);
-    p.disc(22, 42, 5 + swell, 5 + swell, pose === 2 ? C.acid : C.tealDark);
-    p.disc(32, 47, 5 + swell, 5 + swell, pose === 2 ? C.acid : C.teal);
-    p.tri(24, 16, 20, 6, 28, 18, C.crystal);
-    p.mirror();
-    p.rect(27, 34, 10, 3, C.ink);
-    eyes(p, [
-      [25, 26],
-      [31, 23],
-      [37, 26]
-    ]);
-  },
-
-  // A slow wall of shell with crystal growing through its shoulders.
-  husk(p, pose) {
-    if (pose === 3) return remains(p, C.steelDark, C.tealDark);
-    const stride = pose === 1 ? 3 : -3;
-    p.rect(20, 50, 8, 12 + (pose === 1 ? 0 : -2), C.steelDark);
-    p.disc(32, 34, 20, 22, C.tealDark);
-    p.disc(32, 38, 15, 15, C.steelDark);
-    p.tri(14, 8, 10, 24, 22, 20, C.crystal);
-    p.tri(22, 4, 20, 18, 28, 16, C.crystal);
-    const arm = pose === 2 ? 14 : 40;
-    p.line(13, 30, 6, arm + stride, C.tealDark, 6);
-    p.disc(6, arm + stride, 5, 5, C.steelDark);
-    p.mirror();
-    p.rect(24, 26, 16, 2, C.ink);
-    eyes(p, [
-      [25, 26],
-      [29, 26],
-      [34, 26],
-      [38, 26]
-    ]);
-  },
-
-  // The Broodwarden: four arms, a crest of crystal, and a brood sac it guards.
-  warden(p, pose) {
-    if (pose === 3) return remains(p, C.violet, C.teal);
-    const stride = pose === 1 ? 3 : -3;
-    p.line(26, 46, 18 + stride, 62, C.tealDark, 5);
-    p.disc(32, 34, 17, 16, C.teal);
-    p.disc(32, 44, 12, 9, C.violet);
-    p.disc(32, 46, 7, 5, pose === 2 ? C.acid : C.violetDark);
-    p.disc(32, 16, 10, 9, C.tealDark);
-    for (const [tipX, tipY] of [
-      [16, 2],
-      [24, 0],
-      [32, 0]
-    ]) {
-      p.tri(tipX, tipY, 26, 12, 32, 9, C.crystal);
-    }
-    const high = pose === 2 ? 4 : 18;
-    p.line(17, 26, 4, high, C.violetDark, 4);
-    p.line(17, 34, 4, pose === 2 ? 30 : 44, C.violetDark, 4);
-    p.tri(4, high, 0, high - 4, 8, high - 2, C.white);
-    p.mirror();
-    eyes(p, [
-      [26, 14],
-      [30, 12],
-      [34, 12],
-      [38, 14],
-      [28, 18],
-      [36, 18]
-    ]);
-  },
-
-  // The Vharn Sovereign: a crowned column of eyes carried on a skirt of tendrils.
-  sovereign(p, pose) {
-    if (pose === 3) return remains(p, C.violetDark, C.crystal);
-    const sway = pose === 1 ? 3 : -3;
-    for (const x of [14, 20, 26, 31]) {
-      p.line(x + 6, 44, x + (x % 4 ? sway : -sway), 63, C.violetDark, 3);
-    }
-    p.disc(32, 34, 15, 20, C.violet);
-    p.disc(32, 30, 9, 16, C.tealDark);
-    for (const [tipX, tipY, baseX] of [
-      [8, 10, 20],
-      [16, 2, 24],
-      [25, 0, 28]
-    ]) {
-      p.tri(tipX, tipY, baseX, 20, baseX + 5, 16, C.crystal);
-    }
-    p.line(18, 30, 4, pose === 2 ? 14 : 38, C.teal, 4);
-    if (pose === 2) p.disc(4, 12, 4, 4, C.acid);
-    p.mirror();
-    eyes(p, [
-      [31, 16],
-      [31, 21],
-      [31, 26],
-      [31, 31],
-      [31, 36],
-      [26, 23],
-      [36, 23]
-    ]);
-  }
-};
-
 const ITEMS: Record<ItemId, (p: Pix) => void> = {
   medkit(p) {
     p.rect(6, 10, 20, 16, C.white);
@@ -530,7 +348,7 @@ const VIEWS: Record<WeaponId, (p: Pix, firing: boolean) => void> = {
   }
 };
 
-export const ENEMY_KINDS = Object.keys(VHARN) as EnemyId[];
+export const ENEMY_KINDS = VHARN_KINDS;
 export const ITEM_KINDS = Object.keys(ITEMS) as ItemId[];
 
 export function atlas() {
@@ -538,13 +356,7 @@ export function atlas() {
 }
 
 export function enemySheet(kind: EnemyId) {
-  return sheet(
-    ([0, 1, 2, 3] as const).map((pose) => {
-      const p = new Pix(64, 64);
-      VHARN[kind](p, pose);
-      return p.finish().grain(kind.length * 31 + pose, 0.08);
-    })
-  );
+  return sheet(([0, 1, 2, 3] as const).map((pose) => vharn(kind, pose)));
 }
 
 function itemPix(kind: ItemId) {
