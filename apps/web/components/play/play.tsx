@@ -3,6 +3,7 @@
 import { Session, flowMachine } from '@8lien/game';
 import { clearGame, loadGame, saveGame } from '@/lib/save-store';
 import { useCallback, useEffect, useState } from 'react';
+import { enemySprites } from '@/lib/enemy-sprites';
 
 import { Hud } from './hud';
 import { Screens } from './screens';
@@ -24,7 +25,7 @@ export function Play({ playerName }: { playerName: string }) {
 
   const mount = useCallback(
     (canvas: HTMLCanvasElement) => {
-      const created = new Session(canvas, (event) => {
+      const created = new Session(canvas, enemySprites, (event) => {
         const save = created.save();
         if (event.type === 'died') send({ type: 'DIED' });
         else if (save) {

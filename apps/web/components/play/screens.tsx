@@ -4,6 +4,8 @@ import {
   AMMO_NAMES,
   ARMOR,
   AmmoId,
+  CAST,
+  CharacterId,
   ITEM_HELP,
   ITEM_NAMES,
   LEVELS,
@@ -13,7 +15,7 @@ import {
   flowMachine
 } from '@8lien/game';
 import { ReactNode, useEffect, useRef } from 'react';
-import { gameArt, useHud } from './hud';
+import { gameArt, portraits, useHud } from './hud';
 
 import Image from 'next/image';
 import Link from 'next/link';
@@ -21,6 +23,8 @@ import { SnapshotFrom } from 'xstate';
 
 type Flow = SnapshotFrom<typeof flowMachine>;
 type Send = (event: Parameters<Flow['can']>[0]) => void;
+
+const CHARACTERS = Object.keys(CAST) as CharacterId[];
 
 const buttonClass =
   'border-2 border-primary/60 bg-black px-4 py-3 text-left text-xs text-white transition-colors hover:border-primary hover:bg-primary/25 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:opacity-50';
@@ -292,7 +296,7 @@ export function Screens({
 
   if (state.matches({ screen: 'title' })) {
     return (
-      <Panel title='8lien: Halcyon Deep'>
+      <Panel title='8lien'>
         <Copy>
           Welcome back, {playerName}. The station is quiet. It should not be.
         </Copy>
@@ -301,9 +305,30 @@ export function Screens({
           action(`Continue: ${LEVELS[context.saved.level].name}`, {
             type: 'CONTINUE'
           })}
-        {action(context.saved ? 'New game (replaces your save)' : 'New game', {
-          type: 'NEW'
-        })}
+        <Copy>
+          {context.saved
+            ? 'Start a new game as (this replaces your save):'
+            : 'Start a new game as:'}
+        </Copy>
+        <div className='grid grid-cols-2 gap-2 sm:grid-cols-4'>
+          {CHARACTERS.map((character) => (
+            <button
+              key={character}
+              type='button'
+              className={`${buttonClass} flex flex-col items-center gap-2 text-center`}
+              onClick={() => send({ type: 'NEW', character })}
+            >
+              <Image
+                src={portraits[character]}
+                alt=''
+                width={64}
+                height={64}
+                className='pixel-art size-16'
+              />
+              {CAST[character]}
+            </button>
+          ))}
+        </div>
         {leave}
       </Panel>
     );
@@ -341,7 +366,8 @@ export function Screens({
 
   if (state.matches({ screen: 'dead' })) {
     return (
-      <Panel title='The Vharn got you'>
+      <Panel title='Game over'>
+        <Copy>You have been caught and turned into a chestburster!</Copy>
         <Copy>
           {context.saved
             ? `Your last save is on ${LEVELS[context.saved.level].name}.`
@@ -357,7 +383,7 @@ export function Screens({
     return (
       <Panel title={`${level.name} cleared`}>
         <Copy>
-          Vharn killed so far: {context.kills}. Time: {time(context.seconds)}.
+          Aliens killed so far: {context.kills}. Time: {time(context.seconds)}.
         </Copy>
         {action('Ride the lift down', { type: 'NEXT' })}
       </Panel>
@@ -366,11 +392,10 @@ export function Screens({
 
   if (state.matches({ screen: 'ending' })) {
     return (
-      <Panel title='Halcyon Deep is silent'>
+      <Panel title='You escaped'>
         <Copy>
-          The Sovereign is dead and the lift is climbing. You killed{' '}
-          {context.kills} Vharn in {time(context.seconds)}. Marrow-9 is still
-          clamped to the dock, and the bill for the fuel is yours.
+          You have successfully blasted the alien through the airlock! You
+          killed {context.kills} of them in {time(context.seconds)}.
         </Copy>
         {action('Back to the title', { type: 'QUIT' })}
         {leave}

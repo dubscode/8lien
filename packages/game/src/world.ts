@@ -5,6 +5,7 @@ import {
   AmmoId,
   ArmorId,
   ENEMIES,
+  CharacterId,
   EnemyDef,
   EnemyId,
   ITEM_NAMES,
@@ -62,6 +63,7 @@ export interface Input {
 }
 
 export interface Player {
+  character: CharacterId;
   x: number;
   z: number;
   y: number;
@@ -145,8 +147,9 @@ const DOOR_SECONDS = 0.45;
 const cell = (level: Level, x: number, z: number) =>
   Math.floor(z) * level.width + Math.floor(x);
 
-export function newPlayer(): PlayerSave {
+export function newPlayer(character: CharacterId = 'ripley'): PlayerSave {
   return {
+    character,
     x: 0,
     z: 0,
     yaw: 0,
@@ -253,6 +256,7 @@ export function toSave(world: World): SaveGame {
     version: 1,
     level: world.index,
     player: {
+      character: player.character,
       x: player.x,
       z: player.z,
       yaw: player.yaw,
@@ -435,7 +439,7 @@ function look(world: World) {
   }
 }
 
-// Steps to the player from every cell, through unlocked doors, for Vharn that cannot see the player.
+// Steps to the player from every cell, through unlocked doors, for enemies that cannot see the player.
 function chart(world: World) {
   const { level, flow, player } = world;
   const start = cell(level, player.x, player.z);
@@ -614,7 +618,7 @@ function updateDoors(world: World, dt: number) {
     const near = (x: number, z: number, reach: number) =>
       Math.hypot(door.spawn.x - x, door.spawn.z - z) < reach;
     const playerNear = near(player.x, player.z, 1.3);
-    const vharnNear = world.enemies.some(
+    const enemyNear = world.enemies.some(
       (enemy) =>
         isAlive(enemy) &&
         enemy.ai.value !== 'idle' &&
@@ -631,7 +635,7 @@ function updateDoors(world: World, dt: number) {
         say(world, `Locked. Needs the ${ITEM_NAMES[key]}.`);
         sound(world, 'denied');
       }
-    } else if (before === 'closed' && (playerNear || vharnNear)) {
+    } else if (before === 'closed' && (playerNear || enemyNear)) {
       door.state = nextDoor(door.state, 'OPEN');
     } else if (before === 'opening') {
       door.open = Math.min(1, door.open + dt / DOOR_SECONDS);
@@ -643,7 +647,7 @@ function updateDoors(world: World, dt: number) {
       door.timer -= dt;
       if (door.timer <= 0) door.state = nextDoor(door.state, 'TIMER');
     } else if (before === 'closing') {
-      if (playerNear || vharnNear) {
+      if (playerNear || enemyNear) {
         door.state = nextDoor(door.state, 'BLOCKED');
       } else {
         door.open = Math.max(0, door.open - dt / DOOR_SECONDS);
@@ -674,7 +678,7 @@ function unleash(world: World, enemy: Enemy) {
   const enraged = isEnraged(enemy);
   sound(world, 'roar');
 
-  if (enemy.kind === 'warden') {
+  if (enemy.kind === 'alpha') {
     for (let i = 0; i < (enraged ? 3 : 2); i++) {
       const angle = Math.random() * Math.PI * 2;
       const x = enemy.x + Math.sin(angle) * 1.4;
@@ -683,7 +687,7 @@ function unleash(world: World, enemy: Enemy) {
       const brood = spawnEnemy(
         world.level,
         world.level.width * world.level.depth + world.spawned++,
-        'skitter',
+        'facehugger',
         x,
         z
       );

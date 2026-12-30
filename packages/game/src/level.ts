@@ -64,12 +64,12 @@ export const STEP = 0.3;
 const WALLS: Record<string, WallKind> = { '#': 1, '%': 2, '=': 3 };
 
 const ENEMY_GLYPHS: Record<string, EnemyId> = {
-  s: 'skitter',
-  t: 'stalker',
-  p: 'spitter',
-  h: 'husk',
-  W: 'warden',
-  S: 'sovereign'
+  s: 'facehugger',
+  t: 'xenomorph',
+  p: 'chestburster',
+  h: 'android',
+  W: 'alpha',
+  S: 'queen'
 };
 
 const PICKUP_GLYPHS: Record<string, ItemId> = {

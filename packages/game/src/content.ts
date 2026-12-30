@@ -137,7 +137,7 @@ export const ITEM_HELP: Partial<Record<ItemId, string>> = {
   pistol: 'Accurate single shots. Uses rivets.',
   scatter: 'Seven pellets in a cone. Uses shells.',
   repeater: 'Fast and loose. Uses rivets.',
-  lance: 'A slow bolt that burns through a line of Vharn. Uses plasma cells.'
+  lance: 'A slow bolt that burns through a line of aliens. Uses plasma cells.'
 };
 
 export const MEDKIT_HEAL = 40;
@@ -147,7 +147,7 @@ export const MAX_HEALTH = 100;
 export const PACK_SLOTS = 8;
 
 export type EnemyId =
-  'skitter' | 'stalker' | 'spitter' | 'husk' | 'warden' | 'sovereign';
+  'facehugger' | 'xenomorph' | 'chestburster' | 'android' | 'alpha' | 'queen';
 
 export interface EnemyDef {
   name: string;
@@ -166,8 +166,8 @@ export interface EnemyDef {
 }
 
 export const ENEMIES: Record<EnemyId, EnemyDef> = {
-  skitter: {
-    name: 'Vharn Skitter',
+  facehugger: {
+    name: 'Facehugger',
     health: 22,
     speed: 3.4,
     radius: 0.28,
@@ -181,8 +181,8 @@ export const ENEMIES: Record<EnemyId, EnemyDef> = {
     sight: 14,
     boss: false
   },
-  stalker: {
-    name: 'Vharn Stalker',
+  xenomorph: {
+    name: 'Xenomorph',
     health: 65,
     speed: 2.4,
     radius: 0.34,
@@ -196,8 +196,8 @@ export const ENEMIES: Record<EnemyId, EnemyDef> = {
     sight: 16,
     boss: false
   },
-  spitter: {
-    name: 'Vharn Spitter',
+  chestburster: {
+    name: 'Chestburster',
     health: 45,
     speed: 1.7,
     radius: 0.34,
@@ -211,8 +211,8 @@ export const ENEMIES: Record<EnemyId, EnemyDef> = {
     sight: 18,
     boss: false
   },
-  husk: {
-    name: 'Vharn Husk',
+  android: {
+    name: 'Android',
     health: 170,
     speed: 1.3,
     radius: 0.42,
@@ -226,8 +226,8 @@ export const ENEMIES: Record<EnemyId, EnemyDef> = {
     sight: 14,
     boss: false
   },
-  warden: {
-    name: 'The Broodwarden',
+  alpha: {
+    name: 'Alpha Xenomorph',
     health: 650,
     speed: 2,
     radius: 0.7,
@@ -241,8 +241,8 @@ export const ENEMIES: Record<EnemyId, EnemyDef> = {
     sight: 30,
     boss: true
   },
-  sovereign: {
-    name: 'The Vharn Sovereign',
+  queen: {
+    name: 'The Queen',
     health: 1000,
     speed: 1.8,
     radius: 0.8,
@@ -257,3 +257,15 @@ export const ENEMIES: Record<EnemyId, EnemyDef> = {
     boss: true
   }
 };
+
+export const ENEMY_KINDS = Object.keys(ENEMIES) as EnemyId[];
+
+// The cast of the maze game. The player picks one at the start of a run.
+export const CAST = {
+  ripley: 'Ripley',
+  hicks: 'Hicks',
+  bishop: 'Bishop',
+  alien: 'Alien'
+} as const;
+
+export type CharacterId = keyof typeof CAST;

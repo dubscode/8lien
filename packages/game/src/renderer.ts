@@ -1,19 +1,17 @@
 import * as THREE from 'three';
 
 import {
-  ENEMY_KINDS,
   ITEM_KINDS,
   TILES,
   TileName,
   atlas,
-  enemySheet,
   itemSheet,
   shotSheet
 } from './art';
 import { CEILING, Level, Theme } from './level';
 import { EYE, Enemy, World, isAlive } from './world';
 
-import { EnemyId } from './content';
+import { ENEMY_KINDS, EnemyId } from './content';
 
 const LOOK: Record<
   Theme,
@@ -43,7 +41,10 @@ const LOOK: Record<
 const LINES = 270;
 
 function pixelTexture(canvas: HTMLCanvasElement) {
-  const texture = new THREE.CanvasTexture(canvas);
+  return pixelated(new THREE.CanvasTexture(canvas));
+}
+
+function pixelated<T extends THREE.Texture>(texture: T) {
   texture.magFilter = THREE.NearestFilter;
   texture.minFilter = THREE.NearestFilter;
   texture.generateMipmaps = false;
@@ -66,18 +67,24 @@ export class Renderer {
   private readonly tiles = pixelTexture(atlas());
   private readonly items = pixelTexture(itemSheet());
   private readonly shots = pixelTexture(shotSheet());
-  private readonly sheets = new Map<EnemyId, THREE.Texture>(
-    ENEMY_KINDS.map((kind) => [kind, pixelTexture(enemySheet(kind))])
-  );
+  private readonly sheets: Map<EnemyId, THREE.Texture>;
 
   private scene = new THREE.Scene();
   private doors = new Map<number, THREE.Mesh>();
-  private vharn = new Map<number, THREE.Sprite>();
+  private enemies = new Map<number, THREE.Sprite>();
   private pickups = new Map<number, THREE.Sprite>();
   private bolts: THREE.Sprite[] = [];
 
-  constructor(private readonly canvas: HTMLCanvasElement) {
+  // `sprites` gives the address of each enemy's sheet: four square frames in a row (walk, walk, attack, dead).
+  constructor(
+    private readonly canvas: HTMLCanvasElement,
+    sprites: Record<EnemyId, string>
+  ) {
     this.gl = new THREE.WebGLRenderer({ canvas, antialias: false });
+    const loader = new THREE.TextureLoader();
+    this.sheets = new Map(
+      ENEMY_KINDS.map((kind) => [kind, pixelated(loader.load(sprites[kind]))])
+    );
     this.resize();
   }
 
@@ -120,7 +127,7 @@ export class Renderer {
     });
     this.scene = new THREE.Scene();
     this.doors.clear();
-    this.vharn.clear();
+    this.enemies.clear();
     this.pickups.clear();
     this.bolts = [];
   }
@@ -308,7 +315,7 @@ export class Renderer {
   }
 
   private sprite(enemy: Enemy) {
-    let sprite = this.vharn.get(enemy.id);
+    let sprite = this.enemies.get(enemy.id);
     if (!sprite) {
       sprite = new THREE.Sprite(
         new THREE.SpriteMaterial({
@@ -320,7 +327,7 @@ export class Renderer {
       sprite.scale.set(size, size, 1);
       sprite.center.set(0.5, 0);
       this.scene.add(sprite);
-      this.vharn.set(enemy.id, sprite);
+      this.enemies.set(enemy.id, sprite);
     }
     return sprite;
   }

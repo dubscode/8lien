@@ -23,6 +23,7 @@ const PackItem = Schema.Literals([
 ]);
 
 export const PlayerSave = Schema.Struct({
+  character: Schema.Literals(['ripley', 'hicks', 'bishop', 'alien']),
   x: Schema.Finite,
   z: Schema.Finite,
   yaw: Schema.Finite,

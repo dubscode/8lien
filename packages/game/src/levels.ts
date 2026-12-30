@@ -1,13 +1,13 @@
 import { LevelDef } from './level';
 
 // Glyphs: # % = walls, . floor, P start, X lift, D door, R G B locked doors, r g b keycards,
-// T save terminal, L light, c crate, s t p h W S Vharn, m i medkit and stim, a e u ammo,
+// T save terminal, L light, c crate, s t p h W S enemies, m i medkit and stim, a e u ammo,
 // v H armor, 2 3 4 5 weapons.
 export const LEVELS: readonly LevelDef[] = [
   {
     name: 'Docking Ring',
     intro:
-      'Tug Marrow-9 is clamped to Halcyon Deep. Nobody answered the hail. Find the lift.',
+      'The station went dark a week ago. Nobody answered the hail. Find the lift.',
     theme: 'station',
     map: [
       '##############################',
@@ -65,7 +65,7 @@ export const LEVELS: readonly LevelDef[] = [
   {
     name: 'Reactor Well',
     intro:
-      'The core is still hot, and the Broodwarden nests beside it. The lift stays locked while it lives.',
+      'The core is still hot, and an Alpha Xenomorph nests beside it. The lift stays locked while it lives.',
     theme: 'reactor',
     map: [
       '==============================',
@@ -127,9 +127,8 @@ export const LEVELS: readonly LevelDef[] = [
     ]
   },
   {
-    name: "Sovereign's Hollow",
-    intro:
-      'Every tunnel leads here. Kill the Sovereign and the lift will take you home.',
+    name: 'The Hive',
+    intro: 'Every tunnel leads here. Kill the Queen and the airlock will open.',
     theme: 'hive',
     map: [
       '%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%',

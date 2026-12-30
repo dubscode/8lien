@@ -1,6 +1,5 @@
-import { EnemyId, ItemId, WeaponId } from './content';
+import { ItemId, WeaponId } from './content';
 import { Pix, mulberry, sheet, tint } from './pix';
-import { VHARN_KINDS, vharn } from './vharn';
 
 const C = {
   ink: 0x0b0a12,
@@ -348,15 +347,10 @@ const VIEWS: Record<WeaponId, (p: Pix, firing: boolean) => void> = {
   }
 };
 
-export const ENEMY_KINDS = VHARN_KINDS;
 export const ITEM_KINDS = Object.keys(ITEMS) as ItemId[];
 
 export function atlas() {
   return sheet(TILES.map(tile));
-}
-
-export function enemySheet(kind: EnemyId) {
-  return sheet(([0, 1, 2, 3] as const).map((pose) => vharn(kind, pose)));
 }
 
 function itemPix(kind: ItemId) {

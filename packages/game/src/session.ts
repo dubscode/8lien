@@ -3,6 +3,8 @@ import {
   ARMOR,
   AmmoId,
   ArmorId,
+  CharacterId,
+  EnemyId,
   WEAPONS,
   WeaponId
 } from './content';
@@ -26,6 +28,7 @@ import { Sounds } from './audio';
 
 export interface Hud {
   level: string;
+  character: CharacterId;
   health: number;
   armor: { id: ArmorId; durability: number; max: number } | null;
   weapon: WeaponId;
@@ -95,11 +98,12 @@ export class Session {
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
+    sprites: Record<EnemyId, string>,
     private readonly report: (
       event: Exclude<GameEvent, { type: 'sound' }>
     ) => void
   ) {
-    this.renderer = new Renderer(canvas);
+    this.renderer = new Renderer(canvas, sprites);
     const signal = this.stop.signal;
 
     window.addEventListener('keydown', (event) => this.key(event, true), {
@@ -213,6 +217,7 @@ export class Session {
     const boss = bossOf(world);
     const next: Hud = {
       level: world.level.def.name,
+      character: player.character,
       health: Math.ceil(player.health),
       armor: player.armor && {
         id: player.armor.id,

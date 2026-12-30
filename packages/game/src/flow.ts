@@ -1,5 +1,6 @@
 import { assign, fromPromise, setup } from 'xstate';
 
+import { CharacterId } from './content';
 import { PlayerSave, SaveGame } from './save';
 import { LEVELS } from './levels';
 import { newPlayer } from './world';
@@ -16,7 +17,7 @@ interface FlowContext {
 }
 
 type FlowEvent =
-  | { type: 'NEW' }
+  | { type: 'NEW'; character: CharacterId }
   | { type: 'CONTINUE' }
   | { type: 'BEGIN' }
   | { type: 'PAUSE' }
@@ -74,12 +75,12 @@ export const flowMachine = setup({
           on: {
             NEW: {
               target: 'briefing',
-              actions: assign({
+              actions: assign(({ event }) => ({
                 level: 0,
-                carried: newPlayer(),
+                carried: newPlayer(event.character),
                 restore: null,
                 notice: ''
-              })
+              }))
             },
             CONTINUE: {
               guard: 'hasSave',

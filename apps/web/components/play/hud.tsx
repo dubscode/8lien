@@ -1,11 +1,28 @@
 'use client';
 
-import { ARMOR, ITEM_NAMES, Session, WEAPONS, interfaceArt } from '@8lien/game';
+import {
+  ARMOR,
+  CAST,
+  CharacterId,
+  ITEM_NAMES,
+  Session,
+  WEAPONS,
+  interfaceArt
+} from '@8lien/game';
+import { sprites } from '@/lib/game';
 
 import Image from 'next/image';
 import { useSyncExternalStore } from 'react';
 
 let cachedArt: ReturnType<typeof interfaceArt> | undefined;
+
+// The maze game's cast, with the same pictures.
+export const portraits: Record<CharacterId, string> = {
+  ripley: sprites.woman,
+  hicks: sprites.man,
+  bishop: sprites.android,
+  alien: sprites.xenomorph
+};
 
 export const gameArt = () => (cachedArt ??= interfaceArt());
 
@@ -70,9 +87,20 @@ export function Hud({ session, notice }: { session: Session; notice: string }) {
         className='pixel-art absolute bottom-0 left-1/2 h-[42vh] w-auto -translate-x-1/2'
       />
 
-      <p className='absolute top-3 left-3 text-[9px] text-white/60'>
-        {hud.level}
-      </p>
+      <div className='absolute top-3 left-3 flex items-center gap-2 text-[9px] text-white/70'>
+        <Image
+          src={portraits[hud.character]}
+          alt=''
+          width={32}
+          height={32}
+          className='pixel-art size-8 border-2 border-white/40'
+        />
+        <p className='leading-4'>
+          {CAST[hud.character]}
+          <br />
+          {hud.level}
+        </p>
+      </div>
 
       {hud.boss && (
         <div className='absolute top-8 left-1/2 w-[min(80vw,28rem)] -translate-x-1/2 text-center'>

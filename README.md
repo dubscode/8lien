@@ -6,8 +6,9 @@ Join the adventure in 8-bit Alien Escape, a thrilling multiplayer 2D game. Navig
 
 ## The games
 
-- **8lien: Halcyon Deep** (`/play`, sign-in required): a first-person pixel shooter in five decks. Explore a dead
-  station, manage weapons, armor and a pack, and fight the Vharn and their two bosses. The run is saved to your
+- **8lien in 3D** (`/play`, sign-in required): the maze game as a first-person pixel shooter in five decks. Play as
+  Ripley, Hicks, Bishop or the Alien, manage weapons, armor and a pack, fight facehuggers, xenomorphs,
+  chestbursters and androids, and reach the airlock. The run is saved to your
   account at the start of each deck and at save terminals.
 - **The maze** (`/maze`): the original 8-bit escape game described above.
 
@@ -26,7 +27,7 @@ The engine is in `packages/game` and imports nothing from Next.js or the sign-in
 
 ## Images
 
-The maze game's 8-bit sprites live in `apps/web/assets/` and are bundled with the app. The art of Halcyon Deep is drawn in code, in `packages/game/src/art.ts`. The repository is the source of truth for them, so keep a copy here even if they are also hosted elsewhere.
+The maze game's 8-bit sprites live in `apps/web/assets/` and are bundled with the app. The 3D game's enemy sheets in `apps/web/assets/game/` are made from them; its walls, items and weapons are drawn in code, in `packages/game/src/art.ts`. The repository is the source of truth for them, so keep a copy here even if they are also hosted elsewhere.
 
 ## Getting Started
 

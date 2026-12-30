@@ -6,9 +6,9 @@ import { currentUser } from '@/lib/session';
 import { runtime } from '@/lib/runtime';
 
 export const metadata: Metadata = {
-  title: '8lien: Halcyon Deep',
+  title: '8lien',
   description:
-    'A first-person pixel shooter. Explore a dead station, manage your pack, and fight the Vharn deck by deck.'
+    '8lien in 3D. Pick Ripley, Hicks, Bishop or the Alien, explore the station deck by deck, and reach the airlock.'
 };
 
 export default async function PlayPage() {
@@ -18,9 +18,7 @@ export default async function PlayPage() {
 
   return (
     <div className='font-pixel flex min-h-dvh w-full flex-col items-center justify-center gap-6 bg-black p-6 text-center text-white'>
-      <h1 className='text-xl leading-9 text-teal-300 sm:text-2xl'>
-        8lien: Halcyon Deep
-      </h1>
+      <h1 className='text-xl leading-9 text-teal-300 sm:text-2xl'>8lien</h1>
       <p className='max-w-md text-[10px] leading-6 text-white/80 sm:text-xs'>
         Sign in to board. Your run is saved to your account, so you can leave
         the station and come back to the same deck.
