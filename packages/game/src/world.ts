@@ -18,13 +18,29 @@ import {
   WEAPONS,
   WeaponId
 } from './content';
+import { Context, Effect, Random, Schema } from 'effect';
 import {
   DoorSnapshot,
   EnemySnapshot,
+  OutcomeSnapshot,
+  PlayerSnapshot,
+  PoolSnapshot,
+  ShotSnapshot,
+  WeaponSnapshot,
+  newArm,
+  newBody,
   newDoor,
   newEnemy,
+  newOutcome,
+  newPool,
+  newShot,
+  nextArm,
+  nextBody,
   nextDoor,
-  nextEnemy
+  nextEnemy,
+  nextOutcome,
+  nextPool,
+  nextShot
 } from './machines';
 import { DoorSpawn, Level, STEP, Spawn, isWall, parseLevel } from './level';
 import { PackItem, PlayerSave, SaveGame } from './save';
@@ -47,11 +63,27 @@ export type SoundName =
   | 'alert'
   | 'roar';
 
-export type GameEvent =
-  | { type: 'sound'; name: SoundName }
-  | { type: 'save' }
-  | { type: 'exit' }
-  | { type: 'died' };
+export type GameEvent = { type: 'save' } | { type: 'exit' } | { type: 'died' };
+
+// The world being played. Every rule of the game reads and changes it through this service.
+export class Game extends Context.Service<Game, World>()('@8lien/game/Game') {}
+
+// What the game asks of whatever runs it: play a sound, and hear that the player saved, left or died.
+export class Host extends Context.Service<
+  Host,
+  {
+    sound(name: SoundName): Effect.Effect<void>;
+    report(event: GameEvent): Effect.Effect<void>;
+  }
+>()('@8lien/game/Host') {}
+
+export class LevelError extends Schema.TaggedError<LevelError>()('LevelError', {
+  index: Schema.Number
+}) {}
+
+export class PackError extends Schema.TaggedError<PackError>()('PackError', {
+  reason: Schema.Literals(['empty-slot', 'keycard', 'health-full'])
+}) {}
 
 export interface Input {
   forward: number;
@@ -74,11 +106,8 @@ export interface Player {
   ammo: Record<AmmoId, number>;
   armor: { id: ArmorId; durability: number } | null;
   pack: PackItem[];
-  cooldown: number;
-  stim: number;
-  // Seconds left of the red flash after a hit and of the weapon's firing frame.
-  hurt: number;
-  kick: number;
+  body: PlayerSnapshot;
+  arm: WeaponSnapshot;
   walked: number;
 }
 
@@ -107,6 +136,7 @@ export interface Projectile {
   damage: number;
   friendly: boolean;
   struck: Set<number>;
+  state: ShotSnapshot;
 }
 
 export interface Door {
@@ -122,10 +152,9 @@ export interface Pool {
   y: number;
   z: number;
   radius: number;
-  left: number;
+  state: PoolSnapshot;
 }
 
-const POOL_SECONDS = 12;
 const POOL_DAMAGE = 6;
 const POOL_TICK = 0.5;
 
@@ -136,8 +165,6 @@ export interface World {
   enemies: Enemy[];
   projectiles: Projectile[];
   pools: Pool[];
-  // Seconds until acid can burn the player again.
-  burn: number;
   doors: Map<number, Door>;
   crates: Set<number>;
   pickups: Spawn<ItemId>[];
@@ -151,8 +178,7 @@ export interface World {
   message: string;
   messageTime: number;
   spawned: number;
-  over: boolean;
-  events: GameEvent[];
+  outcome: OutcomeSnapshot;
 }
 
 const PLAYER_RADIUS = 0.25;
@@ -179,11 +205,12 @@ export function newPlayer(character: CharacterId = 'ripley'): PlayerSave {
 }
 
 // A saved game restores its level as it was; without one the player arrives at the level's start.
-export function createWorld(
+export const createWorld = Effect.fn('createWorld')(function* (
   index: number,
   carried: PlayerSave,
   save: SaveGame | null
-): World {
+) {
+  if (!LEVELS[index]) return yield* new LevelError({ index });
   const level = parseLevel(LEVELS[index]);
   const killed = save ? [...save.killed] : [];
   const taken = save ? [...save.taken] : [];
@@ -210,10 +237,8 @@ export function createWorld(
       armor: from.armor && { ...from.armor },
       pack: [...from.pack],
       y: level.floor[cell(level, from.x, from.z)],
-      cooldown: 0,
-      stim: 0,
-      hurt: 0,
-      kick: 0,
+      body: newBody(),
+      arm: newArm(),
       walked: 0
     },
     enemies: level.enemies
@@ -250,10 +275,8 @@ export function createWorld(
     message: '',
     messageTime: 0,
     pools: [],
-    burn: 0,
     spawned: 0,
-    over: false,
-    events: []
+    outcome: newOutcome()
   };
   if (!save) {
     // Arrive facing the longest clear view, not a wall.
@@ -264,9 +287,9 @@ export function createWorld(
       clear(yaw) > clear(best) ? yaw : best
     );
   }
-  look(world);
+  yield* look(world);
   return world;
-}
+});
 
 export function toSave(world: World): SaveGame {
   const { player } = world;
@@ -331,14 +354,23 @@ export const bossOf = (world: World) =>
 export const packCount = (pack: readonly PackItem[]) =>
   pack.filter((item) => !item.startsWith('key-')).length;
 
-function say(world: World, text: string) {
-  world.message = text;
-  world.messageTime = 3;
-}
+export const say = (world: World, text: string) =>
+  Effect.sync(() => {
+    world.message = text;
+    world.messageTime = 3;
+  });
 
-function sound(world: World, name: SoundName) {
-  world.events.push({ type: 'sound', name });
-}
+const sound = (name: SoundName) =>
+  Effect.gen(function* () {
+    const host = yield* Host;
+    yield* host.sound(name);
+  });
+
+const report = (event: GameEvent) =>
+  Effect.gen(function* () {
+    const host = yield* Host;
+    yield* host.report(event);
+  });
 
 function doorShut(world: World, id: number) {
   const door = world.doors.get(id);
@@ -366,30 +398,31 @@ function blocked(world: World, x: number, z: number, y: number, r: number) {
   return false;
 }
 
-function move(
+const move = (
   world: World,
   body: { x: number; z: number; y: number },
   dx: number,
   dz: number,
   radius: number,
   dt: number
-) {
-  if (!blocked(world, body.x + dx, body.z, body.y, radius)) body.x += dx;
-  if (!blocked(world, body.x, body.z + dz, body.y, radius)) body.z += dz;
+) =>
+  Effect.sync(() => {
+    if (!blocked(world, body.x + dx, body.z, body.y, radius)) body.x += dx;
+    if (!blocked(world, body.x, body.z + dz, body.y, radius)) body.z += dz;
 
-  // A body stands on the highest floor it overlaps, so it cannot sink beside a ledge and get wedged.
-  const ground = Math.max(
-    ...[-radius, radius].flatMap((dx) =>
-      [-radius, radius].map(
-        (dz) => world.level.floor[cell(world.level, body.x + dx, body.z + dz)]
+    // A body stands on the highest floor it overlaps, so it cannot sink beside a ledge and get wedged.
+    const ground = Math.max(
+      ...[-radius, radius].flatMap((dx) =>
+        [-radius, radius].map(
+          (dz) => world.level.floor[cell(world.level, body.x + dx, body.z + dz)]
+        )
       )
-    )
-  );
-  body.y =
-    ground > body.y
-      ? Math.min(ground, body.y + 5 * dt)
-      : Math.max(ground, body.y - 9 * dt);
-}
+    );
+    body.y =
+      ground > body.y
+        ? Math.min(ground, body.y + 5 * dt)
+        : Math.max(ground, body.y - 9 * dt);
+  });
 
 // Distance along a ray to the first wall, crate or shut door, capped at `max`.
 function castWall(
@@ -440,47 +473,49 @@ function sees(world: World, ax: number, az: number, bx: number, bz: number) {
   );
 }
 
-function look(world: World) {
-  const { level, player } = world;
-  const px = Math.floor(player.x);
-  const pz = Math.floor(player.z);
-  for (let z = pz - 4; z <= pz + 4; z++) {
-    for (let x = px - 4; x <= px + 4; x++) {
-      if (x < 0 || z < 0 || x >= level.width || z >= level.depth) continue;
-      const id = z * level.width + x;
-      if (world.seen[id]) continue;
-      // A wall is seen when the cell in front of it is, so look at the near face.
-      const tx = x + 0.5 + Math.sign(px - x) * 0.6;
-      const tz = z + 0.5 + Math.sign(pz - z) * 0.6;
-      if (sees(world, player.x, player.z, tx, tz)) world.seen[id] = 1;
+const look = (world: World) =>
+  Effect.sync(() => {
+    const { level, player } = world;
+    const px = Math.floor(player.x);
+    const pz = Math.floor(player.z);
+    for (let z = pz - 4; z <= pz + 4; z++) {
+      for (let x = px - 4; x <= px + 4; x++) {
+        if (x < 0 || z < 0 || x >= level.width || z >= level.depth) continue;
+        const id = z * level.width + x;
+        if (world.seen[id]) continue;
+        // A wall is seen when the cell in front of it is, so look at the near face.
+        const tx = x + 0.5 + Math.sign(px - x) * 0.6;
+        const tz = z + 0.5 + Math.sign(pz - z) * 0.6;
+        if (sees(world, player.x, player.z, tx, tz)) world.seen[id] = 1;
+      }
     }
-  }
-}
+  });
 
 // Steps to the player from every cell, through unlocked doors, for enemies that cannot see the player.
-function chart(world: World) {
-  const { level, flow, player } = world;
-  const start = cell(level, player.x, player.z);
-  if (start === world.flowCell) return;
-  world.flowCell = start;
-  flow.fill(-1);
-  flow[start] = 0;
-  const queue = [start];
+const chart = (world: World) =>
+  Effect.sync(() => {
+    const { level, flow, player } = world;
+    const start = cell(level, player.x, player.z);
+    if (start === world.flowCell) return;
+    world.flowCell = start;
+    flow.fill(-1);
+    flow[start] = 0;
+    const queue = [start];
 
-  for (let head = 0; head < queue.length; head++) {
-    const id = queue[head];
-    for (const next of [id - 1, id + 1, id - level.width, id + level.width]) {
-      if (next < 0 || next >= flow.length || flow[next] >= 0) continue;
-      if (level.walls[next] || world.crates.has(next)) continue;
-      if (world.doors.get(next)?.state.value === 'locked') continue;
-      if (Math.abs(level.floor[next] - level.floor[id]) > STEP) continue;
-      flow[next] = flow[id] + 1;
-      queue.push(next);
+    for (let head = 0; head < queue.length; head++) {
+      const id = queue[head];
+      for (const next of [id - 1, id + 1, id - level.width, id + level.width]) {
+        if (next < 0 || next >= flow.length || flow[next] >= 0) continue;
+        if (level.walls[next] || world.crates.has(next)) continue;
+        if (world.doors.get(next)?.state.value === 'locked') continue;
+        if (Math.abs(level.floor[next] - level.floor[id]) > STEP) continue;
+        flow[next] = flow[id] + 1;
+        queue.push(next);
+      }
     }
-  }
-}
+  });
 
-function harm(world: World, damage: number) {
+const harm = Effect.fnUntraced(function* (world: World, damage: number) {
   const { player } = world;
   let taken = damage;
 
@@ -489,17 +524,21 @@ function harm(world: World, damage: number) {
     taken -= absorbed;
     player.armor.durability -= absorbed;
     if (player.armor.durability <= 0) {
-      say(world, `${ARMOR[player.armor.id].name} is destroyed`);
+      yield* say(world, `${ARMOR[player.armor.id].name} is destroyed`);
       player.armor = null;
     }
   }
 
   player.health = Math.max(0, player.health - taken);
-  player.hurt = 0.35;
-  sound(world, 'hurt');
-}
+  player.body = nextBody(player.body, { type: 'HIT' });
+  yield* sound('hurt');
+});
 
-function wound(world: World, enemy: Enemy, damage: number) {
+const wound = Effect.fnUntraced(function* (
+  world: World,
+  enemy: Enemy,
+  damage: number
+) {
   if (!isAlive(enemy)) return;
   enemy.health -= damage;
   enemy.flash = 0.12;
@@ -511,45 +550,43 @@ function wound(world: World, enemy: Enemy, damage: number) {
     if (enemy.id < world.level.width * world.level.depth) {
       world.killed.push(enemy.id);
     }
-    sound(world, enemy.def.boss ? 'roar' : 'kill');
+    yield* sound(enemy.def.boss ? 'roar' : 'kill');
     if (enemy.kind !== 'android') {
       world.pools.push({
         x: enemy.x,
         y: world.level.floor[cell(world.level, enemy.x, enemy.z)],
         z: enemy.z,
         radius: enemy.def.radius * 1.5 + 0.3,
-        left: POOL_SECONDS
+        state: newPool()
       });
     }
     if (enemy.def.boss)
-      say(world, `${enemy.def.name} is dead. The lift is open.`);
+      yield* say(world, `${enemy.def.name} is dead. The lift is open.`);
     return;
   }
 
-  sound(world, 'hit');
+  yield* sound('hit');
   if (enemy.def.stagger > 0) {
     enemy.ai = nextEnemy(enemy.ai, 'HURT');
     if (enemy.ai.value === 'hurt') enemy.timer = enemy.def.stagger;
   } else if (enemy.ai.value === 'idle') {
     enemy.ai = nextEnemy(enemy.ai, 'SEE');
   }
-}
+});
 
-function fire(world: World) {
+const fire = Effect.fnUntraced(function* (world: World) {
   const { player } = world;
   const weapon = WEAPONS[player.weapon];
 
   if (weapon.ammo && player.ammo[weapon.ammo] <= 0) {
-    sound(world, 'empty');
-    player.cooldown = 0.3;
-    say(world, `Out of ${weapon.ammo}`);
+    yield* sound('empty');
+    player.arm = nextArm(player.arm, { type: 'EMPTY', wait: 0.3 });
+    yield* say(world, `Out of ${weapon.ammo}`);
     return;
   }
   if (weapon.ammo) player.ammo[weapon.ammo]--;
-  player.cooldown = weapon.cooldown;
-  player.kick = 0.12;
-  sound(
-    world,
+  player.arm = nextArm(player.arm, { type: 'FIRE', wait: weapon.cooldown });
+  yield* sound(
     player.weapon === 'cutter'
       ? 'swing'
       : player.weapon === 'scatter'
@@ -568,13 +605,14 @@ function fire(world: World) {
       vz: -Math.cos(player.yaw) * 16,
       damage: weapon.damage,
       friendly: true,
-      struck: new Set()
+      struck: new Set(),
+      state: newShot()
     });
     return;
   }
 
   for (let pellet = 0; pellet < weapon.pellets; pellet++) {
-    const angle = player.yaw + (Math.random() - 0.5) * 2 * weapon.spread;
+    const angle = player.yaw + ((yield* Random.next) - 0.5) * 2 * weapon.spread;
     const dx = Math.sin(angle);
     const dz = -Math.cos(angle);
     const reach = castWall(world, player.x, player.z, dx, dz, weapon.range);
@@ -591,11 +629,14 @@ function fire(world: World) {
       nearest = along;
       target = enemy;
     }
-    if (target) wound(world, target, weapon.damage);
+    if (target) yield* wound(world, target, weapon.damage);
   }
-}
+});
 
-function collect(world: World, pickup: Spawn<ItemId>) {
+const collect = Effect.fnUntraced(function* (
+  world: World,
+  pickup: Spawn<ItemId>
+) {
   const { player } = world;
   const kind = pickup.kind;
 
@@ -627,18 +668,18 @@ function collect(world: World, pickup: Spawn<ItemId>) {
     player.armor = { id: armor, durability: ARMOR[armor].durability };
   } else {
     if (packCount(player.pack) >= PACK_SLOTS) {
-      if (world.messageTime <= 0) say(world, 'Your pack is full');
+      if (world.messageTime <= 0) yield* say(world, 'Your pack is full');
       return false;
     }
     player.pack.push(kind as PackItem);
   }
 
-  say(world, ITEM_NAMES[kind]);
-  sound(world, 'pickup');
+  yield* say(world, ITEM_NAMES[kind]);
+  yield* sound('pickup');
   return true;
-}
+});
 
-function updateDoors(world: World, dt: number) {
+const updateDoors = Effect.fnUntraced(function* (world: World, dt: number) {
   const { player } = world;
 
   for (const door of world.doors.values()) {
@@ -657,10 +698,10 @@ function updateDoors(world: World, dt: number) {
       const key = `key-${door.spawn.key}` as PackItem;
       if (player.pack.includes(key)) {
         door.state = nextDoor(door.state, 'UNLOCK');
-        say(world, `${ITEM_NAMES[key]} accepted`);
+        yield* say(world, `${ITEM_NAMES[key]} accepted`);
       } else if (world.messageTime <= 0) {
-        say(world, `Locked. Needs the ${ITEM_NAMES[key]}.`);
-        sound(world, 'denied');
+        yield* say(world, `Locked. Needs the ${ITEM_NAMES[key]}.`);
+        yield* sound('denied');
       }
     } else if (before === 'closed' && (playerNear || enemyNear)) {
       door.state = nextDoor(door.state, 'OPEN');
@@ -683,31 +724,33 @@ function updateDoors(world: World, dt: number) {
     }
 
     if (before !== 'opening' && door.state.value === 'opening') {
-      sound(world, 'door');
+      yield* sound('door');
     }
   }
-}
+});
 
-function spit(world: World, enemy: Enemy, angle: number, speed: number) {
-  world.projectiles.push({
-    x: enemy.x,
-    z: enemy.z,
-    y: enemy.y + enemy.def.height * 0.6,
-    vx: Math.sin(angle) * speed,
-    vz: -Math.cos(angle) * speed,
-    damage: enemy.def.damage,
-    friendly: false,
-    struck: new Set()
+const spit = (world: World, enemy: Enemy, angle: number, speed: number) =>
+  Effect.sync(() => {
+    world.projectiles.push({
+      x: enemy.x,
+      z: enemy.z,
+      y: enemy.y + enemy.def.height * 0.6,
+      vx: Math.sin(angle) * speed,
+      vz: -Math.cos(angle) * speed,
+      damage: enemy.def.damage,
+      friendly: false,
+      struck: new Set(),
+      state: newShot()
+    });
   });
-}
 
-function unleash(world: World, enemy: Enemy) {
+const unleash = Effect.fnUntraced(function* (world: World, enemy: Enemy) {
   const enraged = isEnraged(enemy);
-  sound(world, 'roar');
+  yield* sound('roar');
 
   if (enemy.kind === 'alpha') {
     for (let i = 0; i < (enraged ? 3 : 2); i++) {
-      const angle = Math.random() * Math.PI * 2;
+      const angle = (yield* Random.next) * Math.PI * 2;
       const x = enemy.x + Math.sin(angle) * 1.4;
       const z = enemy.z + Math.cos(angle) * 1.4;
       if (blocked(world, x, z, enemy.y, 0.3)) continue;
@@ -725,13 +768,17 @@ function unleash(world: World, enemy: Enemy) {
   }
 
   const count = enraged ? 18 : 11;
-  const offset = Math.random() * Math.PI;
+  const offset = (yield* Random.next) * Math.PI;
   for (let i = 0; i < count; i++) {
-    spit(world, enemy, offset + (i / count) * Math.PI * 2, 5);
+    yield* spit(world, enemy, offset + (i / count) * Math.PI * 2, 5);
   }
-}
+});
 
-function updateEnemy(world: World, enemy: Enemy, dt: number) {
+const updateEnemy = Effect.fnUntraced(function* (
+  world: World,
+  enemy: Enemy,
+  dt: number
+) {
   const { player } = world;
   const { def } = enemy;
   enemy.age += dt;
@@ -754,7 +801,7 @@ function updateEnemy(world: World, enemy: Enemy, dt: number) {
     case 'search':
       if (inSight) {
         send('SEE');
-        sound(world, def.boss ? 'roar' : 'alert');
+        yield* sound(def.boss ? 'roar' : 'alert');
       } else if (enemy.ai.value === 'search' && enemy.timer <= 0) {
         send('TIMER');
       }
@@ -793,7 +840,7 @@ function updateEnemy(world: World, enemy: Enemy, dt: number) {
       const length = Math.hypot(tx, tz);
       if (length < 0.05 || distance < def.radius + PLAYER_RADIUS + 0.1) return;
       const speed = def.speed * (isEnraged(enemy) ? 1.4 : 1) * dt;
-      move(
+      yield* move(
         world,
         enemy,
         (tx / length) * speed,
@@ -808,22 +855,22 @@ function updateEnemy(world: World, enemy: Enemy, dt: number) {
       if (enemy.timer > 0) return;
       send('TIMER', 0.15);
       if (def.ranged) {
-        sound(world, 'spit');
+        yield* sound('spit');
         const aim = Math.atan2(dx, -dz);
-        spit(world, enemy, aim, 7);
+        yield* spit(world, enemy, aim, 7);
         if (isEnraged(enemy)) {
-          spit(world, enemy, aim - 0.25, 7);
-          spit(world, enemy, aim + 0.25, 7);
+          yield* spit(world, enemy, aim - 0.25, 7);
+          yield* spit(world, enemy, aim + 0.25, 7);
         }
       } else if (inSight && distance < def.reach + 0.35) {
-        harm(world, def.damage);
+        yield* harm(world, def.damage);
       }
       return;
 
     case 'special':
       if (enemy.timer > 0) return;
       send('TIMER', 0.3);
-      unleash(world, enemy);
+      yield* unleash(world, enemy);
       return;
 
     case 'strike':
@@ -836,55 +883,98 @@ function updateEnemy(world: World, enemy: Enemy, dt: number) {
       if (enemy.timer <= 0) send('TIMER');
       return;
   }
-}
+});
 
-function updateProjectiles(world: World, dt: number) {
+const updateProjectiles = Effect.fnUntraced(function* (
+  world: World,
+  dt: number
+) {
   const { player } = world;
 
-  world.projectiles = world.projectiles.filter((shot) => {
+  for (const shot of world.projectiles) {
     shot.x += shot.vx * dt;
     shot.z += shot.vz * dt;
-    if (solidCell(world, shot.x, shot.z)) return false;
-
-    if (!shot.friendly) {
-      if (Math.hypot(shot.x - player.x, shot.z - player.z) > 0.45) return true;
-      harm(world, shot.damage);
-      return false;
-    }
-
-    for (const enemy of world.enemies) {
-      if (shot.struck.has(enemy.id) || !isAlive(enemy)) continue;
-      if (
-        Math.hypot(shot.x - enemy.x, shot.z - enemy.z) <
-        enemy.def.radius + 0.3
-      ) {
-        shot.struck.add(enemy.id);
-        wound(world, enemy, shot.damage);
+    if (solidCell(world, shot.x, shot.z)) {
+      shot.state = nextShot(shot.state);
+    } else if (!shot.friendly) {
+      if (Math.hypot(shot.x - player.x, shot.z - player.z) > 0.45) continue;
+      yield* harm(world, shot.damage);
+      shot.state = nextShot(shot.state);
+    } else {
+      for (const enemy of world.enemies) {
+        if (shot.struck.has(enemy.id) || !isAlive(enemy)) continue;
+        if (
+          Math.hypot(shot.x - enemy.x, shot.z - enemy.z) <
+          enemy.def.radius + 0.3
+        ) {
+          shot.struck.add(enemy.id);
+          yield* wound(world, enemy, shot.damage);
+        }
       }
     }
-    return true;
-  });
-}
+  }
+  world.projectiles = world.projectiles.filter(
+    (shot) => shot.state.value === 'flying'
+  );
+});
 
-export function step(world: World, input: Input, dt: number) {
-  if (world.over) return;
+const updatePickups = Effect.fnUntraced(function* (world: World) {
+  const { player } = world;
+  const left: Spawn<ItemId>[] = [];
+
+  for (const pickup of world.pickups) {
+    if (
+      Math.hypot(pickup.x - player.x, pickup.z - player.z) <= 0.7 &&
+      (yield* collect(world, pickup))
+    ) {
+      world.taken.push(pickup.id);
+    } else {
+      left.push(pickup);
+    }
+  }
+  world.pickups = left;
+});
+
+const updatePools = Effect.fnUntraced(function* (world: World, dt: number) {
+  const { player } = world;
+
+  for (const pool of world.pools) pool.state = nextPool(pool.state, dt);
+  world.pools = world.pools.filter((pool) => pool.state.value !== 'dry');
+
+  if (
+    player.body.context.burn === 0 &&
+    world.pools.some(
+      (pool) =>
+        Math.abs(pool.y - player.y) < STEP &&
+        Math.hypot(pool.x - player.x, pool.z - player.z) < pool.radius
+    )
+  ) {
+    player.body = nextBody(player.body, { type: 'BURN', seconds: POOL_TICK });
+    yield* harm(world, POOL_DAMAGE);
+    yield* say(world, 'Acid blood. Get off it.');
+  }
+});
+
+// One frame of the game: the player's input first, then everything else in the level.
+export const step = Effect.fnUntraced(function* (input: Input, dt: number) {
+  const world = yield* Game;
+  if (world.outcome.value !== 'playing') return;
   const { player, level } = world;
 
   world.seconds += dt;
   world.messageTime = Math.max(0, world.messageTime - dt);
-  player.cooldown = Math.max(0, player.cooldown - dt);
-  player.stim = Math.max(0, player.stim - dt);
-  player.hurt = Math.max(0, player.hurt - dt);
-  player.kick = Math.max(0, player.kick - dt);
+  player.body = nextBody(player.body, { type: 'TICK', dt });
+  player.arm = nextArm(player.arm, { type: 'TICK', dt });
 
   player.yaw += input.turn;
   const length = Math.hypot(input.forward, input.strafe);
   if (length > 0) {
     const speed =
-      (PLAYER_SPEED * (player.stim > 0 ? 1.35 : 1) * dt) / Math.max(1, length);
+      (PLAYER_SPEED * (player.body.context.stim > 0 ? 1.35 : 1) * dt) /
+      Math.max(1, length);
     const sin = Math.sin(player.yaw);
     const cos = Math.cos(player.yaw);
-    move(
+    yield* move(
       world,
       player,
       (sin * input.forward + cos * input.strafe) * speed,
@@ -894,70 +984,45 @@ export function step(world: World, input: Input, dt: number) {
     );
     player.walked += length * speed;
   } else {
-    move(world, player, 0, 0, PLAYER_RADIUS, dt);
+    yield* move(world, player, 0, 0, PLAYER_RADIUS, dt);
   }
 
   if (input.slot !== null) {
     const wanted = player.weapons.find((id) => WEAPONS[id].slot === input.slot);
     if (wanted) player.weapon = wanted;
   }
-  if (input.fire && player.cooldown === 0) fire(world);
+  if (input.fire && player.arm.value === 'ready') yield* fire(world);
+  if (input.use && nearTerminal(world)) yield* report({ type: 'save' });
 
-  if (
-    input.use &&
-    level.terminals.some(
-      (terminal) =>
-        Math.hypot(terminal.x - player.x, terminal.z - player.z) < 1.5
-    )
-  ) {
-    world.events.push({ type: 'save' });
-  }
-
-  chart(world);
-  look(world);
-  updateDoors(world, dt);
-  for (const enemy of world.enemies) updateEnemy(world, enemy, dt);
-  updateProjectiles(world, dt);
-
-  world.pickups = world.pickups.filter((pickup) => {
-    if (Math.hypot(pickup.x - player.x, pickup.z - player.z) > 0.7) return true;
-    if (!collect(world, pickup)) return true;
-    world.taken.push(pickup.id);
-    return false;
-  });
-
-  world.burn = Math.max(0, world.burn - dt);
-  world.pools = world.pools.filter((pool) => (pool.left -= dt) > 0);
-  if (
-    world.burn === 0 &&
-    world.pools.some(
-      (pool) =>
-        Math.abs(pool.y - player.y) < STEP &&
-        Math.hypot(pool.x - player.x, pool.z - player.z) < pool.radius
-    )
-  ) {
-    world.burn = POOL_TICK;
-    harm(world, POOL_DAMAGE);
-    say(world, 'Acid blood. Get off it.');
-  }
+  yield* chart(world);
+  yield* look(world);
+  yield* updateDoors(world, dt);
+  for (const enemy of world.enemies) yield* updateEnemy(world, enemy, dt);
+  yield* updateProjectiles(world, dt);
+  yield* updatePickups(world);
+  yield* updatePools(world, dt);
 
   if (player.health <= 0) {
-    world.over = true;
-    world.events.push({ type: 'died' });
+    player.body = nextBody(player.body, { type: 'DIE' });
+    world.outcome = nextOutcome(world.outcome, 'DIE');
+    yield* report({ type: 'died' });
   } else if (
     Math.hypot(level.exit.x - player.x, level.exit.z - player.z) < 0.7
   ) {
     const boss = bossOf(world);
     if (boss) {
       if (world.messageTime <= 0) {
-        say(world, `The lift is locked down while ${boss.def.name} lives`);
+        yield* say(
+          world,
+          `The lift is locked down while ${boss.def.name} lives`
+        );
       }
     } else {
-      world.over = true;
-      world.events.push({ type: 'exit' });
+      world.outcome = nextOutcome(world.outcome, 'EXIT');
+      yield* report({ type: 'exit' });
     }
   }
-}
+});
 
 export function nearTerminal(world: World) {
   return world.level.terminals.some(
@@ -966,34 +1031,49 @@ export function nearTerminal(world: World) {
   );
 }
 
-export function useItem(world: World, index: number) {
+export const useItem = Effect.fn('useItem')(function* (index: number) {
+  const world = yield* Game;
   const { player } = world;
   const item = player.pack[index];
-  if (!item || item.startsWith('key-')) return;
+  if (!item) return yield* new PackError({ reason: 'empty-slot' });
+  if (item.startsWith('key-'))
+    return yield* new PackError({ reason: 'keycard' });
 
   if (item === 'medkit' || item === 'stim') {
     if (item === 'medkit' && player.health >= MAX_HEALTH) {
-      return say(world, 'Health is full');
+      return yield* new PackError({ reason: 'health-full' });
     }
     player.health = Math.min(
       MAX_HEALTH,
       player.health + (item === 'medkit' ? MEDKIT_HEAL : STIM_HEAL)
     );
-    if (item === 'stim') player.stim = STIM_SECONDS;
+    if (item === 'stim') {
+      player.body = nextBody(player.body, {
+        type: 'STIM',
+        seconds: STIM_SECONDS
+      });
+    }
   } else if (item === 'vest' || item === 'hardsuit') {
     player.armor = { id: item, durability: ARMOR[item].durability };
   }
   player.pack.splice(index, 1);
-  sound(world, 'pickup');
-}
+  yield* sound('pickup');
+});
 
-export function dropItem(world: World, index: number) {
-  const item = world.player.pack[index];
-  if (item && !item.startsWith('key-')) world.player.pack.splice(index, 1);
-}
+export const dropItem = Effect.fn('dropItem')(function* (index: number) {
+  const { player } = yield* Game;
+  const item = player.pack[index];
+  if (!item) return yield* new PackError({ reason: 'empty-slot' });
+  if (item.startsWith('key-'))
+    return yield* new PackError({ reason: 'keycard' });
+  player.pack.splice(index, 1);
+});
 
-export function selectWeapon(world: World, weapon: WeaponId) {
-  if (world.player.weapons.includes(weapon)) world.player.weapon = weapon;
-}
+export const selectWeapon = Effect.fn('selectWeapon')(function* (
+  weapon: WeaponId
+) {
+  const { player } = yield* Game;
+  if (player.weapons.includes(weapon)) player.weapon = weapon;
+});
 
 export { EYE };

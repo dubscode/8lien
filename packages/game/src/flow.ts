@@ -3,9 +3,12 @@ import { assign, fromPromise, setup } from 'xstate';
 import { CharacterId } from './content';
 import { PlayerSave, SaveGame } from './save';
 import { LEVELS } from './levels';
+import type { Session } from './session';
 import { newPlayer } from './world';
 
 interface FlowContext {
+  // The running game view, once its canvas is on the page.
+  session: Session | null;
   // The last game that reached the save store, or null when there is none.
   saved: SaveGame | null;
   level: number;
@@ -17,6 +20,8 @@ interface FlowContext {
 }
 
 type FlowEvent =
+  | { type: 'MOUNT'; session: Session }
+  | { type: 'UNMOUNT' }
   | { type: 'NEW'; character: CharacterId }
   | { type: 'CONTINUE' }
   | { type: 'BEGIN' }
@@ -46,6 +51,7 @@ export const flowMachine = setup({
   id: 'flow',
   type: 'parallel',
   context: {
+    session: null,
     saved: null,
     level: 0,
     carried: newPlayer(),
@@ -53,6 +59,10 @@ export const flowMachine = setup({
     notice: '',
     kills: 0,
     seconds: 0
+  },
+  on: {
+    MOUNT: { actions: assign({ session: ({ event }) => event.session }) },
+    UNMOUNT: { actions: assign({ session: null }) }
   },
   states: {
     screen: {

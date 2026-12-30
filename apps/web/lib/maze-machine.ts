@@ -6,6 +6,7 @@ import {
   Position
 } from '@/lib/types';
 import { GRID_SIZE, generateMaze } from '@/lib/game';
+import { Effect, Random } from 'effect';
 import { assign, fromCallback, fromPromise, setup } from 'xstate';
 
 import { initialMaze } from '@/components/game/initial-maze';
@@ -53,12 +54,14 @@ function isCaught(position: Position, npcs: NPC[]) {
   );
 }
 
-function newGame(difficulty: Difficulty) {
-  const maze = generateMaze(GRID_SIZE, difficulty);
+const newGame = Effect.fn('newGame')(function* (difficulty: Difficulty) {
+  const maze = yield* generateMaze(GRID_SIZE, difficulty);
 
-  const validPositions = maze.flatMap((row, y) =>
-    row.flatMap((cell, x) =>
-      cell === 'empty' && (x !== START.x || y !== START.y) ? [{ x, y }] : []
+  const free = yield* Random.shuffle(
+    maze.flatMap((row, y) =>
+      row.flatMap((cell, x) =>
+        cell === 'empty' && (x !== START.x || y !== START.y) ? [{ x, y }] : []
+      )
     )
   );
 
@@ -66,14 +69,7 @@ function newGame(difficulty: Difficulty) {
 
   const npcs = ['facehugger', 'xenomorph', 'chestburster', 'android']
     .slice(0, npcCount)
-    .map((type, id) => ({
-      id,
-      position: validPositions.splice(
-        Math.floor(Math.random() * validPositions.length),
-        1
-      )[0],
-      type
-    }))
+    .map((type, id) => ({ id, position: free[id], type }))
     .filter((npc) => npc.position) as NPC[];
 
   return {
@@ -82,7 +78,7 @@ function newGame(difficulty: Difficulty) {
     playerPosition: START,
     playerType: 'woman' as CharacterType
   };
-}
+});
 
 function stepPlayer({ maze, playerPosition }: MazeContext, event: MazeEvent) {
   if (event.type !== 'MOVE') return playerPosition;
@@ -94,33 +90,35 @@ function stepPlayer({ maze, playerPosition }: MazeContext, event: MazeEvent) {
   return maze[position.y][position.x] === 'wall' ? playerPosition : position;
 }
 
-function stepNpcs({ maze, npcs }: MazeContext) {
-  return npcs.map((npc) => {
-    const validMoves = [
-      { x: 0, y: -1 },
-      { x: 0, y: 1 },
-      { x: -1, y: 0 },
-      { x: 1, y: 0 }
-    ].filter((dir) => {
-      const x = npc.position.x + dir.x;
-      const y = npc.position.y + dir.y;
-      return (
-        x >= 0 &&
-        x < GRID_SIZE &&
-        y >= 0 &&
-        y < GRID_SIZE &&
-        maze[y][x] !== 'wall'
-      );
-    });
-    if (validMoves.length === 0) return npc;
+const stepNpcs = ({ maze, npcs }: MazeContext) =>
+  Effect.forEach(
+    npcs,
+    Effect.fnUntraced(function* (npc) {
+      const validMoves = [
+        { x: 0, y: -1 },
+        { x: 0, y: 1 },
+        { x: -1, y: 0 },
+        { x: 1, y: 0 }
+      ].filter((dir) => {
+        const x = npc.position.x + dir.x;
+        const y = npc.position.y + dir.y;
+        return (
+          x >= 0 &&
+          x < GRID_SIZE &&
+          y >= 0 &&
+          y < GRID_SIZE &&
+          maze[y][x] !== 'wall'
+        );
+      });
+      if (validMoves.length === 0) return npc;
 
-    const move = validMoves[Math.floor(Math.random() * validMoves.length)];
-    return {
-      ...npc,
-      position: { x: npc.position.x + move.x, y: npc.position.y + move.y }
-    };
-  });
-}
+      const [move] = yield* Random.shuffle(validMoves);
+      return {
+        ...npc,
+        position: { x: npc.position.x + move.x, y: npc.position.y + move.y }
+      };
+    })
+  );
 
 export const mazeMachine = setup({
   types: {
@@ -140,12 +138,14 @@ export const mazeMachine = setup({
   actions: {
     saveScore: (_, score: Score) => void score,
     startGame: assign(({ context }) =>
-      newGame(getDifficulty(context.played, context.survived))
+      Effect.runSync(newGame(getDifficulty(context.played, context.survived)))
     ),
     movePlayer: assign({
       playerPosition: ({ context, event }) => stepPlayer(context, event)
     }),
-    moveNpcs: assign({ npcs: ({ context }) => stepNpcs(context) })
+    moveNpcs: assign({
+      npcs: ({ context }) => Effect.runSync(stepNpcs(context))
+    })
   },
   guards: {
     atAirlock: ({ context: { maze, playerPosition } }) =>

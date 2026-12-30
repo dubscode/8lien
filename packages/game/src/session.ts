@@ -8,14 +8,20 @@ import {
   WEAPONS,
   WeaponId
 } from './content';
+import { Effect } from 'effect';
+import { createActor, fromCallback, setup } from 'xstate';
 import {
+  Game,
   GameEvent,
+  Host,
   Input,
+  PackError,
   World,
   bossOf,
   createWorld,
   dropItem,
   nearTerminal,
+  say,
   selectWeapon,
   step,
   toSave,
@@ -77,6 +83,54 @@ const HELD = {
   fire: false
 };
 
+const PACK_REFUSALS: Record<PackError['reason'], string> = {
+  'empty-slot': 'Nothing there',
+  keycard: 'Keycards stay in the pack',
+  'health-full': 'Health is full'
+};
+
+// The frame loop: stopped, or running and asking the browser for each next frame.
+const loopMachine = setup({
+  types: {
+    events: {} as
+      { type: 'RUN' } | { type: 'STOP' } | { type: 'FRAME'; now: number }
+  },
+  actors: {
+    frames: fromCallback<{ type: 'FRAME'; now: number }>(({ sendBack }) => {
+      let id = requestAnimationFrame(function next(now) {
+        sendBack({ type: 'FRAME', now });
+        id = requestAnimationFrame(next);
+      });
+      return () => cancelAnimationFrame(id);
+    })
+  },
+  actions: {
+    begin: () => {},
+    end: () => {},
+    frame: (_, params: { now: number }) => void params
+  }
+}).createMachine({
+  id: 'loop',
+  initial: 'stopped',
+  states: {
+    stopped: { on: { RUN: 'running' } },
+    running: {
+      entry: 'begin',
+      exit: 'end',
+      invoke: { src: 'frames' },
+      on: {
+        STOP: 'stopped',
+        FRAME: {
+          actions: {
+            type: 'frame',
+            params: ({ event }) => ({ now: event.now })
+          }
+        }
+      }
+    }
+  }
+});
+
 // Runs one level: reads the controls, steps the world and draws it, and reports what happened.
 export class Session {
   private readonly touch = { forward: 0, strafe: 0, turn: 0, fire: false };
@@ -87,8 +141,6 @@ export class Session {
   private readonly listeners = new Set<() => void>();
   private readonly stop = new AbortController();
   private world: World | null = null;
-  private running = false;
-  private frame = 0;
   private last = 0;
   private turn = 0;
   private use = false;
@@ -99,11 +151,10 @@ export class Session {
   constructor(
     private readonly canvas: HTMLCanvasElement,
     sprites: Record<EnemyId, string>,
-    private readonly report: (
-      event: Exclude<GameEvent, { type: 'sound' }>
-    ) => void
+    private readonly report: (event: GameEvent) => void
   ) {
     this.renderer = new Renderer(canvas, sprites);
+    this.loop.start();
     const signal = this.stop.signal;
 
     window.addEventListener('keydown', (event) => this.key(event, true), {
@@ -139,6 +190,47 @@ export class Session {
     );
   }
 
+  private readonly loop = createActor(
+    loopMachine.provide({
+      actions: {
+        begin: () => {
+          Object.assign(this.held, HELD);
+          this.turn = 0;
+          this.last = performance.now();
+        },
+        end: () => {
+          Object.assign(this.held, HELD);
+          if (document.pointerLockElement === this.canvas) {
+            document.exitPointerLock();
+          }
+        },
+        frame: (_, { now }) => this.tick(now)
+      }
+    })
+  );
+
+  private get running() {
+    return this.loop.getSnapshot().matches('running');
+  }
+
+  // Events are handed over after the frame, so a save reads the world as the frame left it.
+  private readonly outbox: GameEvent[] = [];
+
+  private readonly host = Host.of({
+    sound: this.sounds.play,
+    report: (event) => Effect.sync(() => void this.outbox.push(event))
+  });
+
+  // Runs a rule of the game against the current world.
+  private play<A, E>(rule: Effect.Effect<A, E, Game | Host>, world: World) {
+    return Effect.runSync(
+      rule.pipe(
+        Effect.provideService(Game, world),
+        Effect.provideService(Host, this.host)
+      )
+    );
+  }
+
   private key(event: KeyboardEvent, down: boolean) {
     if (!this.running) return;
     const control = KEYS[event.code];
@@ -153,7 +245,7 @@ export class Session {
   }
 
   start(index: number, carried: PlayerSave, save: SaveGame | null) {
-    this.world = createWorld(index, carried, save);
+    this.world = Effect.runSync(createWorld(index, carried, save));
     this.renderer.resize();
     this.renderer.load(this.world);
     this.renderer.draw(this.world);
@@ -161,23 +253,12 @@ export class Session {
   }
 
   setRunning(running: boolean) {
-    if (running === this.running) return;
-    this.running = running;
-    cancelAnimationFrame(this.frame);
-    Object.assign(this.held, HELD);
-    this.turn = 0;
-
-    if (running) {
-      this.last = performance.now();
-      this.frame = requestAnimationFrame(this.tick);
-    } else if (document.pointerLockElement === this.canvas) {
-      document.exitPointerLock();
-    }
+    this.loop.send({ type: running ? 'RUN' : 'STOP' });
   }
 
-  private readonly tick = (now: number) => {
+  private tick(now: number) {
     const world = this.world;
-    if (!world || !this.running) return;
+    if (!world) return;
     const dt = Math.min(0.05, (now - this.last) / 1000);
     this.last = now;
 
@@ -198,16 +279,11 @@ export class Session {
     this.use = false;
     this.slot = null;
 
-    step(world, input, dt);
+    this.play(step(input, dt), world);
     this.renderer.draw(world);
     this.publish();
-
-    for (const event of world.events.splice(0)) {
-      if (event.type === 'sound') this.sounds.play(event.name);
-      else this.report(event);
-    }
-    this.frame = requestAnimationFrame(this.tick);
-  };
+    for (const event of this.outbox.splice(0)) this.report(event);
+  }
 
   private publish() {
     const world = this.world;
@@ -241,9 +317,9 @@ export class Session {
               max: boss.def.health
             }
           : null,
-      firing: player.kick > 0,
-      hurt: player.hurt > 0,
-      stim: player.stim > 0,
+      firing: player.arm.value === 'firing',
+      hurt: player.body.value === 'hurt',
+      stim: player.body.context.stim > 0,
       atTerminal: nearTerminal(world)
     };
     const key = JSON.stringify(next);
@@ -270,25 +346,30 @@ export class Session {
   }
 
   pickWeapon(weapon: WeaponId) {
-    if (this.world) selectWeapon(this.world, weapon);
+    if (this.world) this.play(selectWeapon(weapon), this.world);
     this.publish();
   }
 
   useItem(index: number) {
-    if (this.world) useItem(this.world, index);
-    this.flush();
+    this.pack(useItem(index));
   }
 
   dropItem(index: number) {
-    if (this.world) dropItem(this.world, index);
-    this.flush();
+    this.pack(dropItem(index));
   }
 
-  // Pack actions happen while the game is paused, so their sounds are played here.
-  private flush() {
-    for (const event of this.world?.events.splice(0) ?? []) {
-      if (event.type === 'sound') this.sounds.play(event.name);
-    }
+  // A pack action the game refuses tells the player why.
+  private pack(action: Effect.Effect<void, PackError, Game | Host>) {
+    const world = this.world;
+    if (!world) return;
+    this.play(
+      action.pipe(
+        Effect.catchTag('PackError', (error) =>
+          say(world, PACK_REFUSALS[error.reason])
+        )
+      ),
+      world
+    );
     this.publish();
   }
 
@@ -316,9 +397,9 @@ export class Session {
   }
 
   dispose() {
-    this.setRunning(false);
+    this.loop.stop();
     this.stop.abort();
     this.renderer.dispose();
-    this.sounds.dispose();
+    void Effect.runPromise(this.sounds.dispose);
   }
 }
