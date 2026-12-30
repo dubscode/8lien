@@ -51,7 +51,7 @@ export function Account() {
   };
 
   return (
-    <div className='font-pixel mt-3 flex min-h-9 w-full flex-wrap items-center justify-center gap-x-3 gap-y-2 text-[10px]'>
+    <div className='font-pixel mt-3 flex min-h-9 w-full flex-wrap items-center justify-center gap-x-3 gap-y-2 pr-12 text-[10px]'>
       {isPending ? null : session ? (
         <>
           <p className='max-w-[55vw] truncate text-gray-400'>
