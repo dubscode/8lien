@@ -9,8 +9,8 @@ import {
   poolSheet,
   shotSheet
 } from './art';
-import { CEILING, Level, Theme } from './level';
-import { EYE, Enemy, World, isAlive } from './world';
+import { CEILING, CRATE, Level, Theme } from './level';
+import { Enemy, World, eyeHeight, isAlive } from './world';
 
 import { ENEMY_KINDS, EnemyId } from './content';
 import { poolSize } from './machines';
@@ -62,10 +62,12 @@ function frame(texture: THREE.Texture, index: number, count: number) {
   return cut;
 }
 
+const BAR_WIDTH = 0.6;
+
 export class Renderer {
   private readonly gl: THREE.WebGLRenderer;
   private readonly camera = new THREE.PerspectiveCamera(72, 16 / 9, 0.05, 60);
-  private readonly lantern = new THREE.PointLight(0xffe8c8, 2.2, 8, 1.6);
+  private readonly lantern = new THREE.PointLight(0xffe8c8, 3, 9, 1.6);
   private readonly tiles = pixelTexture(atlas());
   private readonly items = pixelTexture(itemSheet());
   private readonly shots = pixelTexture(shotSheet());
@@ -75,6 +77,7 @@ export class Renderer {
   private scene = new THREE.Scene();
   private doors = new Map<number, THREE.Mesh>();
   private enemies = new Map<number, THREE.Sprite>();
+  private bars = new Map<number, { back: THREE.Sprite; fill: THREE.Sprite }>();
   private pickups = new Map<number, THREE.Sprite>();
   private bolts: THREE.Sprite[] = [];
   private pools: THREE.Mesh[] = [];
@@ -132,6 +135,7 @@ export class Renderer {
     this.scene = new THREE.Scene();
     this.doors.clear();
     this.enemies.clear();
+    this.bars.clear();
     this.pickups.clear();
     this.bolts = [];
     this.pools = [];
@@ -172,10 +176,10 @@ export class Renderer {
     }
 
     for (const crate of level.crates) {
-      const mesh = this.box('crate', 0.8, 0.8, 0.8);
+      const mesh = this.box('crate', 1, CRATE, 1);
       const base =
         level.floor[Math.floor(crate.z) * level.width + Math.floor(crate.x)];
-      mesh.position.set(crate.x, base + 0.4, crate.z);
+      mesh.position.set(crate.x, base + CRATE / 2, crate.z);
       this.scene.add(mesh);
     }
 
@@ -337,12 +341,40 @@ export class Renderer {
     return sprite;
   }
 
+  // The health bar that floats over an enemy: a dark strip with a red one on it.
+  private bar(enemy: Enemy) {
+    let bar = this.bars.get(enemy.id);
+    if (!bar) {
+      const strip = (color: number, order: number) => {
+        const sprite = new THREE.Sprite(
+          new THREE.SpriteMaterial({ color, depthWrite: false })
+        );
+        sprite.renderOrder = order;
+        this.scene.add(sprite);
+        return sprite;
+      };
+      bar = { back: strip(0x14181f, 1), fill: strip(0xef4444, 2) };
+      bar.back.scale.set(BAR_WIDTH + 0.04, 0.09, 1);
+      this.bars.set(enemy.id, bar);
+    }
+    return bar;
+  }
+
   draw(world: World) {
     const { player } = world;
     const bob = Math.sin(player.walked * 2.2) * 0.04;
-    this.camera.position.set(player.x, player.y + EYE + bob, player.z);
+    this.camera.position.set(
+      player.x,
+      player.y + eyeHeight(player) + bob,
+      player.z
+    );
     this.camera.rotation.set(0, -player.yaw, 0);
-    this.lantern.position.copy(this.camera.position);
+    // The lantern hangs a step behind the eye, so a wall the player is pressed against does not burn out to white.
+    this.lantern.position.set(
+      player.x - Math.sin(player.yaw) * 0.9,
+      this.camera.position.y,
+      player.z + Math.cos(player.yaw) * 0.9
+    );
 
     for (const door of world.doors.values()) {
       const mesh = this.doors.get(door.spawn.id)!;
@@ -362,6 +394,16 @@ export class Renderer {
       sprite.material.map!.offset.x = pose / 4;
       sprite.material.color.set(enemy.flash > 0 ? 0xff7a7a : 0xffffff);
       sprite.position.set(enemy.x, enemy.y, enemy.z);
+
+      const { back, fill } = this.bar(enemy);
+      const left = Math.max(0, enemy.health / enemy.def.health);
+      back.visible = fill.visible = isAlive(enemy);
+      const top = enemy.y + enemy.def.height + 0.1;
+      back.position.set(enemy.x, top, enemy.z);
+      fill.position.set(enemy.x, top, enemy.z);
+      fill.scale.set(BAR_WIDTH * left, 0.05, 1);
+      // The fill is anchored so that its left end stays on the left end of the strip.
+      fill.center.set(left > 0 ? 0.5 / left : 0.5, 0.5);
     }
 
     const present = new Set(world.pickups.map((pickup) => pickup.id));

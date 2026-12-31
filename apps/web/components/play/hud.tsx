@@ -2,11 +2,15 @@
 
 import {
   ARMOR,
+  Bindings,
   CAST,
   ITEM_NAMES,
   Session,
   WEAPONS,
-  interfaceArt
+  WeaponId,
+  interfaceArt,
+  keyName,
+  keyNames
 } from '@8lien/game';
 import { portraits } from '@/lib/portraits';
 
@@ -55,7 +59,28 @@ function Meter({
   );
 }
 
-export function Hud({ session, notice }: { session: Session; notice: string }) {
+const WEAPON_SLOTS = (Object.keys(WEAPONS) as WeaponId[]).sort(
+  (a, b) => WEAPONS[a].slot - WEAPONS[b].slot
+);
+
+const QUICK = ['medkit', 'stim'] as const;
+
+const slotClass =
+  'pointer-events-auto relative flex size-11 items-center justify-center border-2 bg-black/70 sm:size-12';
+
+const keyClass = 'absolute top-0.5 left-1 text-[8px] text-white/70';
+
+const countClass = 'absolute right-1 bottom-0.5 text-[8px] tabular-nums';
+
+export function Hud({
+  session,
+  bindings,
+  notice
+}: {
+  session: Session;
+  bindings: Bindings;
+  notice: string;
+}) {
   const hud = useHud(session);
   if (!hud) return null;
   const art = gameArt();
@@ -78,7 +103,7 @@ export function Hud({ session, notice }: { session: Session; notice: string }) {
         className='pixel-art absolute bottom-0 left-1/2 h-[42vh] w-auto -translate-x-1/2'
       />
 
-      <div className='absolute top-3 left-3 flex items-center gap-2 text-[9px] text-white/70'>
+      <div className='absolute top-3 left-3 flex items-center gap-2 text-[9px] text-white/80'>
         <Image
           src={portraits[hud.character]}
           alt=''
@@ -93,8 +118,13 @@ export function Hud({ session, notice }: { session: Session; notice: string }) {
         </p>
       </div>
 
+      <p className='absolute top-3 right-3 bg-black/60 px-2 py-1.5 text-[9px] leading-4 text-white/80 max-sm:hidden pointer-coarse:hidden'>
+        {keyNames(bindings, 'pack')} Pack &nbsp; {keyNames(bindings, 'map')} Map
+        &nbsp; Esc Pause
+      </p>
+
       {hud.boss && (
-        <div className='absolute top-8 left-1/2 w-[min(80vw,28rem)] -translate-x-1/2 text-center'>
+        <div className='absolute top-32 left-1/2 w-[min(80vw,28rem)] -translate-x-1/2 text-center sm:top-8'>
           <p className='mb-1 text-[10px] text-amber-300'>{hud.boss.name}</p>
           <div
             className='h-3 border-2 border-amber-300/70 bg-black'
@@ -113,7 +143,7 @@ export function Hud({ session, notice }: { session: Session; notice: string }) {
       )}
 
       <p
-        className='absolute top-[22%] left-1/2 w-full -translate-x-1/2 px-4 text-center text-[10px] leading-5 text-teal-200 sm:text-xs'
+        className='absolute top-[26%] left-1/2 w-full -translate-x-1/2 px-4 text-center text-[10px] leading-5 text-teal-200 sm:top-[22%] sm:text-xs'
         aria-live='polite'
       >
         {hud.message || notice}
@@ -121,6 +151,23 @@ export function Hud({ session, notice }: { session: Session; notice: string }) {
       </p>
 
       <div className='absolute bottom-3 left-3 flex flex-col gap-1.5 bg-black/60 p-2'>
+        {(keys.length > 0 || hud.stim || hud.crouched) && (
+          <div className='flex items-center gap-2 text-[9px]'>
+            {keys.map((key) => (
+              <Image
+                key={key}
+                src={art.items[key]}
+                alt={ITEM_NAMES[key]}
+                width={64}
+                height={64}
+                unoptimized
+                className='pixel-art size-6'
+              />
+            ))}
+            {hud.stim && <span className='text-lime-300'>Stim</span>}
+            {hud.crouched && <span className='text-sky-300'>Crouched</span>}
+          </div>
+        )}
         <Meter
           label='Health'
           value={hud.health}
@@ -135,32 +182,96 @@ export function Hud({ session, notice }: { session: Session; notice: string }) {
             tone='bg-sky-400'
           />
         )}
-        {(keys.length > 0 || hud.stim) && (
-          <div className='flex items-center gap-1'>
-            {keys.map((key) => (
-              <Image
-                key={key}
-                src={art.items[key]}
-                alt={ITEM_NAMES[key]}
-                width={64}
-                height={64}
-                unoptimized
-                className='pixel-art size-6'
-              />
-            ))}
-            {hud.stim && <span className='text-[9px] text-lime-300'>Stim</span>}
-          </div>
-        )}
       </div>
 
-      <div className='absolute right-3 bottom-3 bg-black/60 p-2 text-right'>
-        <p className='text-[9px] text-white/70'>{WEAPONS[hud.weapon].name}</p>
-        <p className='mt-1 text-lg tabular-nums'>
-          {hud.loaded ? hud.loaded.count : '--'}
-        </p>
-        {hud.loaded && (
-          <p className='text-[9px] text-white/70'>{hud.loaded.name}</p>
-        )}
+      <div
+        role='group'
+        aria-label='Weapons'
+        className='absolute top-16 left-1/2 flex -translate-x-1/2 gap-1 sm:top-auto sm:bottom-3'
+      >
+        {WEAPON_SLOTS.map((weapon) => {
+          const { ammo, name, slot } = WEAPONS[weapon];
+          const owned = hud.weapons.includes(weapon);
+          const held = weapon === hud.weapon;
+          return (
+            <button
+              key={weapon}
+              type='button'
+              tabIndex={-1}
+              disabled={!owned}
+              aria-pressed={held}
+              aria-label={
+                owned ? `${name}, key ${slot}` : `Slot ${slot}, empty`
+              }
+              onClick={() => session.pickWeapon(weapon)}
+              className={`${slotClass} ${held ? 'border-teal-300' : owned ? 'border-white/40' : 'border-white/15'}`}
+            >
+              <span className={keyClass}>{slot}</span>
+              {owned && (
+                <Image
+                  src={art.items[weapon]}
+                  alt=''
+                  width={64}
+                  height={64}
+                  unoptimized
+                  className='pixel-art size-7'
+                />
+              )}
+              {owned && ammo && (
+                <span
+                  className={`${countClass} ${hud.ammo[ammo] === 0 ? 'text-red-400' : 'text-white'}`}
+                >
+                  {hud.ammo[ammo]}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      <div className='absolute right-3 bottom-3 flex flex-col items-end gap-2 bg-black/60 p-2 text-right'>
+        <div>
+          <p className='text-[9px] text-white/80'>{WEAPONS[hud.weapon].name}</p>
+          <p className='mt-1 text-lg tabular-nums'>
+            {hud.loaded ? hud.loaded.count : '--'}
+          </p>
+          {hud.loaded && (
+            <p className='text-[9px] text-white/80'>{hud.loaded.name}</p>
+          )}
+        </div>
+        <div role='group' aria-label='Quick use' className='flex gap-1'>
+          {QUICK.map((item) => {
+            const key = keyNames(bindings, item);
+            const count = hud.pack.filter((held) => held === item).length;
+            return (
+              <button
+                key={item}
+                type='button'
+                tabIndex={-1}
+                aria-label={`Use ${ITEM_NAMES[item]}, key ${key}, ${count} carried`}
+                onClick={() => session.quickUse(item)}
+                className={`${slotClass} ${count > 0 ? 'border-white/40' : 'border-white/15'}`}
+              >
+                <span className={keyClass}>
+                  {bindings[item][0] ? keyName(bindings[item][0]) : ''}
+                </span>
+                <Image
+                  src={art.items[item]}
+                  alt=''
+                  width={64}
+                  height={64}
+                  unoptimized
+                  className={`pixel-art size-7 ${count > 0 ? '' : 'opacity-30'}`}
+                />
+                <span
+                  className={`${countClass} ${count > 0 ? 'text-white' : 'text-white/60'}`}
+                >
+                  {count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
       </div>
     </div>
   );

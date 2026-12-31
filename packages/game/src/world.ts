@@ -26,6 +26,7 @@ import {
   PlayerSnapshot,
   PoolSnapshot,
   ShotSnapshot,
+  StanceSnapshot,
   WeaponSnapshot,
   newArm,
   newBody,
@@ -34,15 +35,26 @@ import {
   newOutcome,
   newPool,
   newShot,
+  newStance,
   nextArm,
   nextBody,
   nextDoor,
   nextEnemy,
   nextOutcome,
   nextPool,
-  nextShot
+  nextShot,
+  nextStance
 } from './machines';
-import { DoorSpawn, Level, STEP, Spawn, isWall, parseLevel } from './level';
+import {
+  CEILING,
+  CRATE,
+  DoorSpawn,
+  Level,
+  STEP,
+  Spawn,
+  isWall,
+  parseLevel
+} from './level';
 import { PackItem, PlayerSave, SaveGame } from './save';
 
 import { LEVELS } from './levels';
@@ -91,7 +103,11 @@ export interface Input {
   turn: number;
   fire: boolean;
   use: boolean;
+  jump: boolean;
+  crouch: boolean;
   slot: number | null;
+  // Steps through the carried weapons: 1 is the next one, -1 the one before.
+  cycle: number;
 }
 
 export interface Player {
@@ -108,6 +124,7 @@ export interface Player {
   pack: PackItem[];
   body: PlayerSnapshot;
   arm: WeaponSnapshot;
+  stance: StanceSnapshot;
   walked: number;
 }
 
@@ -157,6 +174,10 @@ export interface Pool {
 
 const POOL_DAMAGE = 6;
 const POOL_TICK = 0.5;
+// Height above the floor at which acid no longer reaches the player.
+const POOL_CLEAR = 0.15;
+// Height above the floor that a crouch gets under.
+const DUCK_UNDER = 0.7;
 
 export interface World {
   index: number;
@@ -166,7 +187,8 @@ export interface World {
   projectiles: Projectile[];
   pools: Pool[];
   doors: Map<number, Door>;
-  crates: Set<number>;
+  // How far each crate and terminal stands above its floor cell.
+  blocks: Map<number, number>;
   pickups: Spawn<ItemId>[];
   killed: number[];
   taken: number[];
@@ -227,6 +249,16 @@ export const createWorld = Effect.fn('createWorld')(function* (
   if (save)
     [...save.seen].forEach((flag, i) => (seen[i] = flag === '1' ? 1 : 0));
 
+  // A crate is low enough to jump onto. A terminal is not.
+  const blocks = new Map([
+    ...level.crates.map(
+      (crate) => [cell(level, crate.x, crate.z), CRATE] as const
+    ),
+    ...level.terminals.map(
+      (terminal) => [cell(level, terminal.x, terminal.z), CEILING] as const
+    )
+  ]);
+
   const world: World = {
     index,
     level,
@@ -236,9 +268,10 @@ export const createWorld = Effect.fn('createWorld')(function* (
       ammo: { ...from.ammo },
       armor: from.armor && { ...from.armor },
       pack: [...from.pack],
-      y: level.floor[cell(level, from.x, from.z)],
+      y: ground({ level, blocks }, from.x, from.z),
       body: newBody(),
       arm: newArm(),
+      stance: newStance(),
       walked: 0
     },
     enemies: level.enemies
@@ -258,12 +291,7 @@ export const createWorld = Effect.fn('createWorld')(function* (
         }
       ])
     ),
-    // Terminals stand on the floor like crates, so both block the way.
-    crates: new Set(
-      [...level.crates, ...level.terminals].map((thing) =>
-        cell(level, thing.x, thing.z)
-      )
-    ),
+    blocks,
     pickups: level.pickups.filter((spawn) => !taken.includes(spawn.id)),
     killed,
     taken,
@@ -377,26 +405,48 @@ function doorShut(world: World, id: number) {
   return door !== undefined && door.open < 0.9;
 }
 
-function solidCell(world: World, x: number, z: number) {
-  if (isWall(world.level, x, z)) return true;
-  const id = cell(world.level, x, z);
-  return world.crates.has(id) || doorShut(world, id);
+const shut = (world: World, x: number, z: number) =>
+  isWall(world.level, x, z) || doorShut(world, cell(world.level, x, z));
+
+// The height to stand at in a cell: its floor, or the top of what stands on it.
+function ground(
+  { level, blocks }: Pick<World, 'level' | 'blocks'>,
+  x: number,
+  z: number
+) {
+  const id = cell(level, x, z);
+  return level.floor[id] + (blocks.get(id) ?? 0);
 }
 
-function blocked(world: World, x: number, z: number, y: number, r: number) {
-  for (const [dx, dz] of [
+// Shots and sight stop at walls, shut doors, crates and terminals, but not at the crate the player stands on.
+function solidCell(world: World, x: number, z: number) {
+  if (shut(world, x, z)) return true;
+  const id = cell(world.level, x, z);
+  return (
+    world.blocks.has(id) &&
+    id !== cell(world.level, world.player.x, world.player.z)
+  );
+}
+
+const corners = (r: number) =>
+  [
     [-r, -r],
     [r, -r],
     [-r, r],
     [r, r]
-  ]) {
-    if (solidCell(world, x + dx, z + dz)) return true;
-    if (world.level.floor[cell(world.level, x + dx, z + dz)] - y > STEP) {
-      return true;
-    }
-  }
-  return false;
+  ] as const;
+
+// Whether a body with its feet at `feet` cannot stand at this spot.
+function blocked(world: World, x: number, z: number, feet: number, r: number) {
+  return corners(r).some(
+    ([dx, dz]) =>
+      shut(world, x + dx, z + dz) || ground(world, x + dx, z + dz) - feet > STEP
+  );
 }
+
+// A body stands on the highest ground it overlaps, so it cannot sink beside a ledge and get wedged.
+const footing = (world: World, x: number, z: number, r: number) =>
+  Math.max(...corners(r).map(([dx, dz]) => ground(world, x + dx, z + dz)));
 
 const move = (
   world: World,
@@ -404,24 +454,27 @@ const move = (
   dx: number,
   dz: number,
   radius: number,
-  dt: number
+  dt: number,
+  // How high the feet are above the ground, for a body in a jump.
+  air = 0
 ) =>
   Effect.sync(() => {
-    if (!blocked(world, body.x + dx, body.z, body.y, radius)) body.x += dx;
-    if (!blocked(world, body.x, body.z + dz, body.y, radius)) body.z += dz;
+    const feet = body.y + air;
+    if (!blocked(world, body.x + dx, body.z, feet, radius)) body.x += dx;
+    if (!blocked(world, body.x, body.z + dz, feet, radius)) body.z += dz;
 
-    // A body stands on the highest floor it overlaps, so it cannot sink beside a ledge and get wedged.
-    const ground = Math.max(
-      ...[-radius, radius].flatMap((dx) =>
-        [-radius, radius].map(
-          (dz) => world.level.floor[cell(world.level, body.x + dx, body.z + dz)]
-        )
-      )
-    );
+    const under = footing(world, body.x, body.z, radius);
+    // In a jump the feet keep their height, so the ground that rose underfoot is handed back.
+    if (air > 0) {
+      const lift = under - body.y;
+      body.y = under;
+      return lift;
+    }
     body.y =
-      ground > body.y
-        ? Math.min(ground, body.y + 5 * dt)
-        : Math.max(ground, body.y - 9 * dt);
+      under > body.y
+        ? Math.min(under, body.y + 5 * dt)
+        : Math.max(under, body.y - 9 * dt);
+    return 0;
   });
 
 // Distance along a ray to the first wall, crate or shut door, capped at `max`.
@@ -506,7 +559,7 @@ const chart = (world: World) =>
       const id = queue[head];
       for (const next of [id - 1, id + 1, id - level.width, id + level.width]) {
         if (next < 0 || next >= flow.length || flow[next] >= 0) continue;
-        if (level.walls[next] || world.crates.has(next)) continue;
+        if (level.walls[next] || world.blocks.has(next)) continue;
         if (world.doors.get(next)?.state.value === 'locked') continue;
         if (Math.abs(level.floor[next] - level.floor[id]) > STEP) continue;
         flow[next] = flow[id] + 1;
@@ -612,7 +665,10 @@ const fire = Effect.fnUntraced(function* (world: World) {
   }
 
   for (let pellet = 0; pellet < weapon.pellets; pellet++) {
-    const angle = player.yaw + ((yield* Random.next) - 0.5) * 2 * weapon.spread;
+    // A crouch steadies the aim.
+    const spread =
+      weapon.spread * (player.stance.value === 'crouching' ? 0.5 : 1);
+    const angle = player.yaw + ((yield* Random.next) - 0.5) * 2 * spread;
     const dx = Math.sin(angle);
     const dz = -Math.cos(angle);
     const reach = castWall(world, player.x, player.z, dx, dz, weapon.range);
@@ -898,6 +954,10 @@ const updateProjectiles = Effect.fnUntraced(function* (
       shot.state = nextShot(shot.state);
     } else if (!shot.friendly) {
       if (Math.hypot(shot.x - player.x, shot.z - player.z) > 0.45) continue;
+      // A shot aimed at a standing head passes over a crouch.
+      if (player.stance.context.duck > 0.5 && shot.y - player.y > DUCK_UNDER) {
+        continue;
+      }
       yield* harm(world, shot.damage);
       shot.state = nextShot(shot.state);
     } else {
@@ -943,6 +1003,7 @@ const updatePools = Effect.fnUntraced(function* (world: World, dt: number) {
 
   if (
     player.body.context.burn === 0 &&
+    player.stance.context.air < POOL_CLEAR &&
     world.pools.some(
       (pool) =>
         Math.abs(pool.y - player.y) < STEP &&
@@ -965,31 +1026,43 @@ export const step = Effect.fnUntraced(function* (input: Input, dt: number) {
   world.messageTime = Math.max(0, world.messageTime - dt);
   player.body = nextBody(player.body, { type: 'TICK', dt });
   player.arm = nextArm(player.arm, { type: 'TICK', dt });
-
   player.yaw += input.turn;
   const length = Math.hypot(input.forward, input.strafe);
-  if (length > 0) {
-    const speed =
-      (PLAYER_SPEED * (player.body.context.stim > 0 ? 1.35 : 1) * dt) /
-      Math.max(1, length);
-    const sin = Math.sin(player.yaw);
-    const cos = Math.cos(player.yaw);
-    yield* move(
-      world,
-      player,
-      (sin * input.forward + cos * input.strafe) * speed,
-      (-cos * input.forward + sin * input.strafe) * speed,
-      PLAYER_RADIUS,
-      dt
-    );
-    player.walked += length * speed;
-  } else {
-    yield* move(world, player, 0, 0, PLAYER_RADIUS, dt);
-  }
+  const speed =
+    (PLAYER_SPEED *
+      (player.body.context.stim > 0 ? 1.35 : 1) *
+      (player.stance.value === 'crouching' ? 0.5 : 1) *
+      dt) /
+    Math.max(1, length);
+  const sin = Math.sin(player.yaw);
+  const cos = Math.cos(player.yaw);
+  const lift = yield* move(
+    world,
+    player,
+    (sin * input.forward + cos * input.strafe) * speed,
+    (-cos * input.forward + sin * input.strafe) * speed,
+    PLAYER_RADIUS,
+    dt,
+    player.stance.context.air
+  );
+  player.walked += length * speed;
+  player.stance = nextStance(player.stance, {
+    dt,
+    jump: input.jump,
+    crouch: input.crouch,
+    lift
+  });
 
   if (input.slot !== null) {
     const wanted = player.weapons.find((id) => WEAPONS[id].slot === input.slot);
     if (wanted) player.weapon = wanted;
+  }
+  if (input.cycle !== 0) {
+    const owned = [...player.weapons].sort(
+      (a, b) => WEAPONS[a].slot - WEAPONS[b].slot
+    );
+    const at = owned.indexOf(player.weapon) + Math.sign(input.cycle);
+    player.weapon = owned[(at + owned.length) % owned.length];
   }
   if (input.fire && player.arm.value === 'ready') yield* fire(world);
   if (input.use && nearTerminal(world)) yield* report({ type: 'save' });
@@ -1030,6 +1103,10 @@ export function nearTerminal(world: World) {
       Math.hypot(terminal.x - world.player.x, terminal.z - world.player.z) < 1.5
   );
 }
+
+// How far the eye sits above the floor the player stands on.
+export const eyeHeight = ({ stance }: Player) =>
+  EYE + stance.context.air - stance.context.duck * 0.5;
 
 export const useItem = Effect.fn('useItem')(function* (index: number) {
   const world = yield* Game;
@@ -1075,5 +1152,3 @@ export const selectWeapon = Effect.fn('selectWeapon')(function* (
   const { player } = yield* Game;
   if (player.weapons.includes(weapon)) player.weapon = weapon;
 });
-
-export { EYE };

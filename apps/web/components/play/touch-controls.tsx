@@ -65,6 +65,7 @@ export function TouchControls({
 }) {
   const hud = useHud(session);
   const fire = (firing: boolean) => () => session.steer({ fire: firing });
+  const jump = (jumping: boolean) => () => session.steer({ jump: jumping });
 
   return (
     <div className='font-pixel pointer-events-none absolute inset-0 hidden pointer-coarse:block'>
@@ -100,6 +101,24 @@ export function TouchControls({
               Save
             </button>
           )}
+          <button
+            type='button'
+            className={buttonClass}
+            onPointerDown={jump(true)}
+            onPointerUp={jump(false)}
+            onPointerCancel={jump(false)}
+            onPointerLeave={jump(false)}
+          >
+            Jump
+          </button>
+          <button
+            type='button'
+            aria-pressed={hud?.crouched ?? false}
+            className={`${buttonClass} ${hud?.crouched ? 'border-sky-300 bg-sky-300/25' : ''}`}
+            onClick={() => session.steer({ crouch: !session.crouching() })}
+          >
+            Crouch
+          </button>
           <button
             type='button'
             className={`${buttonClass} size-16 rounded-full border-red-400/80`}

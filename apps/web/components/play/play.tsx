@@ -1,6 +1,6 @@
 'use client';
 
-import { Session, flowMachine } from '@8lien/game';
+import { Session, actionFor, flowMachine, keysMachine } from '@8lien/game';
 import { clearGame, loadGame, saveGame } from '@/lib/save-store';
 import { useCallback, useEffect } from 'react';
 import { enemySprites } from '@/lib/enemy-sprites';
@@ -22,6 +22,8 @@ const accountFlow = flowMachine.provide({
 export function Play({ playerName }: { playerName: string }) {
   const [state, send] = useMachine(accountFlow);
   const { session } = state.context;
+  const [keyState, sendKeys] = useMachine(keysMachine);
+  const { keys } = keyState.context;
 
   const mount = useCallback(
     (canvas: HTMLCanvasElement) => {
@@ -58,13 +60,18 @@ export function Play({ playerName }: { playerName: string }) {
   }, [session, active]);
 
   useEffect(() => {
+    session?.setKeys(keys);
+  }, [session, keys]);
+
+  useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.code === 'Escape' || event.code === 'KeyP') {
+      const action = actionFor(keys, event.code);
+      if (event.code === 'Escape' || (event.code === 'KeyP' && !action)) {
         send({ type: 'PAUSE' });
-      } else if (event.code === 'Tab' || event.code === 'KeyI') {
+      } else if (action === 'pack' || (event.code === 'Tab' && active)) {
         event.preventDefault();
         send({ type: 'PACK' });
-      } else if (event.code === 'KeyM') {
+      } else if (action === 'map') {
         send({ type: 'MAP' });
       }
     };
@@ -78,7 +85,7 @@ export function Play({ playerName }: { playerName: string }) {
       window.removeEventListener('keydown', onKey);
       document.removeEventListener('pointerlockchange', onLock);
     };
-  }, [active, send]);
+  }, [active, keys, send]);
 
   return (
     <div className='relative h-dvh w-full touch-none overflow-hidden bg-black select-none'>
@@ -88,7 +95,7 @@ export function Play({ playerName }: { playerName: string }) {
         aria-label='Game view'
       />
       {session && playing && (
-        <Hud session={session} notice={state.context.notice} />
+        <Hud session={session} bindings={keys} notice={state.context.notice} />
       )}
       {session && active && (
         <TouchControls
@@ -103,6 +110,8 @@ export function Play({ playerName }: { playerName: string }) {
         send={send}
         session={session}
         playerName={playerName}
+        keyState={keyState}
+        sendKeys={sendKeys}
       />
     </div>
   );

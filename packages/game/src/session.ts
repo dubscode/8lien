@@ -5,6 +5,7 @@ import {
   ArmorId,
   CharacterId,
   EnemyId,
+  ITEM_NAMES,
   WEAPONS,
   WeaponId
 } from './content';
@@ -27,6 +28,7 @@ import {
   toSave,
   useItem
 } from './world';
+import { Action, Bindings, DEFAULT_KEYS, actionFor, slotOf } from './keys';
 import { PackItem, PlayerSave, SaveGame } from './save';
 
 import { Renderer } from './renderer';
@@ -47,6 +49,7 @@ export interface Hud {
   firing: boolean;
   hurt: boolean;
   stim: boolean;
+  crouched: boolean;
   atTerminal: boolean;
 }
 
@@ -60,19 +63,6 @@ export interface MapView {
   exit: { x: number; z: number };
 }
 
-const KEYS: Record<string, keyof typeof HELD> = {
-  KeyW: 'forward',
-  ArrowUp: 'forward',
-  KeyS: 'back',
-  ArrowDown: 'back',
-  KeyA: 'left',
-  KeyD: 'right',
-  ArrowLeft: 'turnLeft',
-  ArrowRight: 'turnRight',
-  Space: 'fire',
-  ControlLeft: 'fire'
-};
-
 const HELD = {
   forward: false,
   back: false,
@@ -80,8 +70,13 @@ const HELD = {
   right: false,
   turnLeft: false,
   turnRight: false,
-  fire: false
+  fire: false,
+  jump: false,
+  crouch: false
 };
+
+// The controls that act for as long as their key is down.
+const isHeld = (action: Action): action is keyof typeof HELD => action in HELD;
 
 const PACK_REFUSALS: Record<PackError['reason'], string> = {
   'empty-slot': 'Nothing there',
@@ -133,18 +128,27 @@ const loopMachine = setup({
 
 // Runs one level: reads the controls, steps the world and draws it, and reports what happened.
 export class Session {
-  private readonly touch = { forward: 0, strafe: 0, turn: 0, fire: false };
+  private readonly touch = {
+    forward: 0,
+    strafe: 0,
+    turn: 0,
+    fire: false,
+    jump: false,
+    crouch: false
+  };
 
   private readonly renderer: Renderer;
   private readonly sounds = new Sounds();
   private readonly held = { ...HELD };
   private readonly listeners = new Set<() => void>();
   private readonly stop = new AbortController();
+  private keys: Bindings = DEFAULT_KEYS;
   private world: World | null = null;
   private last = 0;
   private turn = 0;
   private use = false;
   private slot: number | null = null;
+  private cycle = 0;
   private view: Hud | null = null;
   private viewKey = '';
 
@@ -175,6 +179,13 @@ export class Session {
         else void canvas.requestPointerLock();
       },
       { signal }
+    );
+    window.addEventListener(
+      'wheel',
+      (event) => {
+        if (this.running) this.cycle = Math.sign(event.deltaY);
+      },
+      { signal, passive: true }
     );
     window.addEventListener('mouseup', () => (this.held.fire = false), {
       signal
@@ -233,15 +244,26 @@ export class Session {
 
   private key(event: KeyboardEvent, down: boolean) {
     if (!this.running) return;
-    const control = KEYS[event.code];
-    if (control) {
-      this.held[control] = down;
+    const action = actionFor(this.keys, event.code);
+    if (action && isHeld(action)) {
+      this.held[action] = down;
       event.preventDefault();
-    } else if (down && event.code === 'KeyE') {
+    } else if (!down) {
+      return;
+    } else if (action === 'use') {
       this.use = true;
-    } else if (down && /^Digit[1-5]$/.test(event.code)) {
-      this.slot = Number(event.code.slice(5));
+    } else if (action === 'next') {
+      this.cycle = 1;
+    } else if (action === 'medkit' || action === 'stim') {
+      this.quickUse(action);
+    } else if (slotOf(event.code) > 0) {
+      this.slot = slotOf(event.code);
     }
+  }
+
+  // The keys the player chose; the pack and map keys are read by the page, not here.
+  setKeys(keys: Bindings) {
+    this.keys = keys;
   }
 
   start(index: number, carried: PlayerSave, save: SaveGame | null) {
@@ -273,8 +295,12 @@ export class Session {
           dt,
       fire: held.fire || touch.fire,
       use: this.use,
-      slot: this.slot
+      jump: held.jump || touch.jump,
+      crouch: held.crouch || touch.crouch,
+      slot: this.slot,
+      cycle: this.cycle
     };
+    this.cycle = 0;
     this.turn = 0;
     this.use = false;
     this.slot = null;
@@ -320,6 +346,7 @@ export class Session {
       firing: player.arm.value === 'firing',
       hurt: player.body.value === 'hurt',
       stim: player.body.context.stim > 0,
+      crouched: player.stance.value === 'crouching',
       atTerminal: nearTerminal(world)
     };
     const key = JSON.stringify(next);
@@ -341,12 +368,30 @@ export class Session {
     Object.assign(this.touch, change);
   }
 
+  // Whether the on-screen crouch button is switched on.
+  crouching() {
+    return this.touch.crouch;
+  }
+
   pressUse() {
     this.use = true;
   }
 
   pickWeapon(weapon: WeaponId) {
     if (this.world) this.play(selectWeapon(weapon), this.world);
+    this.publish();
+  }
+
+  // Uses the first medkit or stim in the pack, without opening it.
+  quickUse(item: 'medkit' | 'stim') {
+    const world = this.world;
+    if (!world) return;
+    const index = world.player.pack.indexOf(item);
+    if (index >= 0) return this.useItem(index);
+    this.play(
+      say(world, `No ${ITEM_NAMES[item].toLowerCase()} in the pack`),
+      world
+    );
     this.publish();
   }
 

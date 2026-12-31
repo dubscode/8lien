@@ -217,6 +217,78 @@ export const weaponMachine = setup({
   }
 });
 
+const JUMP_SPEED = 4.2;
+const GRAVITY = 12;
+const DUCK_RATE = 8;
+
+type Stance = { air: number; rise: number; duck: number };
+// `lift` is how far the floor under the player rose in this frame.
+type StanceTick = Tick & { jump: boolean; crouch: boolean; lift: number };
+
+// How the player stands. `air` is the height above the floor, `duck` how far down a crouch is, from 0 to 1.
+export const stanceMachine = setup({
+  types: { context: {} as Stance, events: {} as StanceTick },
+  actions: {
+    lower: assign(({ context, event }) => ({
+      duck: Math.min(1, context.duck + DUCK_RATE * event.dt)
+    })),
+    raise: assign(({ context, event }) => ({
+      duck: spend(context.duck, DUCK_RATE * event.dt)
+    })),
+    launch: assign({ rise: JUMP_SPEED }),
+    fly: assign(({ context, event }) => {
+      const rise = context.rise - GRAVITY * event.dt;
+      return {
+        rise,
+        air: Math.max(0, context.air - event.lift + rise * event.dt),
+        duck: spend(context.duck, DUCK_RATE * event.dt)
+      };
+    }),
+    land: assign({ air: 0, rise: 0 })
+  },
+  guards: {
+    jump: ({ event }) => event.jump,
+    crouch: ({ event }) => event.crouch,
+    landing: ({ context, event }) =>
+      context.air -
+        event.lift +
+        (context.rise - GRAVITY * event.dt) * event.dt <=
+      0
+  }
+}).createMachine({
+  id: 'stance',
+  context: { air: 0, rise: 0, duck: 0 },
+  initial: 'standing',
+  states: {
+    standing: {
+      on: {
+        TICK: [
+          { guard: 'jump', target: 'airborne', actions: 'launch' },
+          { guard: 'crouch', target: 'crouching', actions: 'lower' },
+          { actions: 'raise' }
+        ]
+      }
+    },
+    crouching: {
+      on: {
+        TICK: [
+          { guard: 'jump', target: 'airborne', actions: 'launch' },
+          { guard: 'crouch', actions: 'lower' },
+          { target: 'standing', actions: 'raise' }
+        ]
+      }
+    },
+    airborne: {
+      on: {
+        TICK: [
+          { guard: 'landing', target: 'standing', actions: 'land' },
+          { actions: 'fly' }
+        ]
+      }
+    }
+  }
+});
+
 export const shotMachine = setup({
   types: { events: {} as { type: 'HIT' } }
 }).createMachine({
@@ -301,12 +373,14 @@ export const outcomeMachine = setup({
 
 export type PlayerSnapshot = SnapshotFrom<typeof playerMachine>;
 export type WeaponSnapshot = SnapshotFrom<typeof weaponMachine>;
+export type StanceSnapshot = SnapshotFrom<typeof stanceMachine>;
 export type ShotSnapshot = SnapshotFrom<typeof shotMachine>;
 export type PoolSnapshot = SnapshotFrom<typeof poolMachine>;
 export type OutcomeSnapshot = SnapshotFrom<typeof outcomeMachine>;
 
 export const newBody = () => initialTransition(playerMachine)[0];
 export const newArm = () => initialTransition(weaponMachine)[0];
+export const newStance = () => initialTransition(stanceMachine)[0];
 export const newShot = () => initialTransition(shotMachine)[0];
 export const newPool = () => initialTransition(poolMachine)[0];
 export const newOutcome = () => initialTransition(outcomeMachine)[0];
@@ -320,6 +394,11 @@ export const nextArm = (
   snapshot: WeaponSnapshot,
   event: Parameters<typeof weaponMachine.transition>[1]
 ) => transition(weaponMachine, snapshot, event)[0];
+
+export const nextStance = (
+  snapshot: StanceSnapshot,
+  event: Omit<StanceTick, 'type'>
+) => transition(stanceMachine, snapshot, { type: 'TICK', ...event })[0];
 
 export const nextShot = (snapshot: ShotSnapshot) =>
   transition(shotMachine, snapshot, { type: 'HIT' })[0];
