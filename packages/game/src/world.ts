@@ -2,21 +2,39 @@ import {
   AMMO_MAX,
   AMMO_PICKUP,
   ARMOR,
+  ARMOR_BONUSES,
   AmmoId,
   ArmorId,
-  ENEMIES,
+  BonusId,
   CharacterId,
+  DECK_XP,
+  DIFFICULTIES,
+  DifficultyId,
+  ENEMIES,
   EnemyDef,
   EnemyId,
   ITEM_NAMES,
   ItemId,
+  LOOT_SLOTS,
+  Loot,
   MAX_HEALTH,
   MEDKIT_HEAL,
   PACK_SLOTS,
+  RARITIES,
+  RARITY_IDS,
+  RarityId,
+  SECRET_XP,
+  STAT_MAX,
   STIM_HEAL,
   STIM_SECONDS,
+  StatId,
+  TIER_COSTS,
   WEAPONS,
-  WeaponId
+  WEAPON_BONUSES,
+  WEAPON_IDS,
+  WeaponId,
+  levelOf,
+  lootName
 } from './content';
 import { Context, Effect, Random, Schema } from 'effect';
 import {
@@ -55,7 +73,7 @@ import {
   isWall,
   parseLevel
 } from './level';
-import { PackItem, PlayerSave, SaveGame } from './save';
+import { PROGRESS, PackItem, PlayerSave, SaveGame } from './save';
 
 import { LEVELS } from './levels';
 
@@ -73,7 +91,17 @@ export type SoundName =
   | 'denied'
   | 'spit'
   | 'alert'
-  | 'roar';
+  | 'roar'
+  | 'flame'
+  | 'ping'
+  | 'heart'
+  | 'levelup'
+  | 'scrap'
+  | 'hatch'
+  | 'leap'
+  | 'secret'
+  | 'buy'
+  | 'smash';
 
 export type GameEvent = { type: 'save' } | { type: 'exit' } | { type: 'died' };
 
@@ -94,7 +122,16 @@ export class LevelError extends Schema.TaggedError<LevelError>()('LevelError', {
 }) {}
 
 export class PackError extends Schema.TaggedError<PackError>()('PackError', {
-  reason: Schema.Literals(['empty-slot', 'keycard', 'health-full'])
+  reason: Schema.Literals([
+    'empty-slot',
+    'keycard',
+    'health-full',
+    'no-points',
+    'stat-full',
+    'no-scrap',
+    'maxed',
+    'no-repair'
+  ])
 }) {}
 
 export interface Input {
@@ -120,8 +157,23 @@ export interface Player {
   weapons: WeaponId[];
   weapon: WeaponId;
   ammo: Record<AmmoId, number>;
-  armor: { id: ArmorId; durability: number } | null;
+  armor: {
+    id: ArmorId;
+    durability: number;
+    max: number;
+    absorb: number;
+  } | null;
   pack: PackItem[];
+  difficulty: DifficultyId;
+  xp: number;
+  points: number;
+  stats: Record<StatId, number>;
+  scrap: number;
+  tiers: Record<string, number>;
+  fitted: Record<string, Loot>;
+  loot: Loot[];
+  // Where the last hit came from, as an angle from straight ahead, or null for a hit with no direction.
+  struck: number | null;
   body: PlayerSnapshot;
   arm: WeaponSnapshot;
   stance: StanceSnapshot;
@@ -136,9 +188,14 @@ export interface Enemy {
   z: number;
   y: number;
   health: number;
+  max: number;
   ai: EnemySnapshot;
   timer: number;
   special: number;
+  // The wait before the next leap, and the direction of the leap under way.
+  leap: number;
+  dash: { x: number; z: number } | null;
+  enraged: boolean;
   unseen: number;
   flash: number;
   age: number;
@@ -172,6 +229,26 @@ export interface Pool {
   state: PoolSnapshot;
 }
 
+// Found loot lying on the floor until the player walks over it.
+export interface Drop {
+  id: number;
+  x: number;
+  y: number;
+  z: number;
+  loot: Loot;
+}
+
+// Something for the view to show for a moment: a spray, sparks, flame or a damage number.
+export interface Burst {
+  kind: 'acid' | 'milk' | 'spark' | 'splinter' | 'flame' | 'number';
+  x: number;
+  y: number;
+  z: number;
+  dx?: number;
+  dz?: number;
+  value?: number;
+}
+
 const POOL_DAMAGE = 6;
 const POOL_TICK = 0.5;
 // Height above the floor at which acid no longer reaches the player.
@@ -189,9 +266,18 @@ export interface World {
   doors: Map<number, Door>;
   // How far each crate and terminal stands above its floor cell.
   blocks: Map<number, number>;
+  // The health each unbroken crate has left.
+  crates: Map<number, number>;
   pickups: Spawn<ItemId>[];
+  drops: Drop[];
+  // What happened in the last frame, for the view.
+  bursts: Burst[];
+  // The motion tracker: where the moving aliens were at its last sweep, in tracker widths from the player.
+  tracker: { blips: { x: number; y: number }[]; wait: number };
+  heart: number;
   killed: number[];
   taken: number[];
+  broken: number[];
   seen: Uint8Array;
   flow: Int16Array;
   flowCell: number;
@@ -207,20 +293,85 @@ const PLAYER_RADIUS = 0.25;
 const PLAYER_SPEED = 3.6;
 const EYE = 1.1;
 const DOOR_SECONDS = 0.45;
+const CRATE_HEALTH = 30;
+const ARMOR_IDS = Object.keys(ARMOR) as ArmorId[];
+
+export const maxHealth = ({ stats }: Pick<Player, 'stats'>) =>
+  MAX_HEALTH + 10 * stats.vigor;
+
+export const trackerRange = ({ character }: Pick<Player, 'character'>) =>
+  character === 'bishop' ? 20 : 12;
+
+type Build = Pick<Player, 'character' | 'stats' | 'tiers' | 'fitted'>;
+
+const tierOf = (player: Build, weapon: WeaponId) => player.tiers[weapon] ?? 0;
+
+export function ammoMax(player: Build, ammo: AmmoId) {
+  const upgraded = WEAPON_IDS.filter(
+    (id) => WEAPONS[id].ammo === ammo && tierOf(player, id) >= 3
+  ).length;
+  return Math.round(
+    AMMO_MAX[ammo] *
+      (player.character === 'hicks' ? 1.5 : 1) *
+      (1 + 0.5 * upgraded)
+  );
+}
+
+// A weapon as this player fires it: its tiers, its found bonuses, the Aim stat and the class all count.
+export function wield(player: Build, id: WeaponId) {
+  const def = WEAPONS[id];
+  const tier = tierOf(player, id);
+  const bonus = (key: BonusId) =>
+    1 + (player.fitted[id]?.bonus[key] ?? 0) / 100;
+  return {
+    ...def,
+    damage:
+      def.damage *
+      (1 + 0.06 * player.stats.aim) *
+      (tier >= 1 ? 1.2 : 1) *
+      bonus('damage'),
+    cooldown: def.cooldown / ((tier >= 2 ? 1.2 : 1) * bonus('rate')),
+    spread:
+      (def.spread *
+        (1 - 0.06 * player.stats.aim) *
+        (player.character === 'hicks' ? 0.6 : 1)) /
+      bonus('steady'),
+    range: def.range * (!def.ammo && tier >= 3 ? 1.4 : 1)
+  };
+}
+
+function wear(id: ArmorId, bonus: Loot['bonus'] = {}) {
+  const max = Math.round(
+    ARMOR[id].durability * (1 + (bonus.plating ?? 0) / 100)
+  );
+  return {
+    id,
+    max,
+    durability: max,
+    absorb: Math.min(0.8, ARMOR[id].absorb * (1 + (bonus.absorb ?? 0) / 100))
+  };
+}
 
 const cell = (level: Level, x: number, z: number) =>
   Math.floor(z) * level.width + Math.floor(x);
 
-export function newPlayer(character: CharacterId = 'ripley'): PlayerSave {
+export function newPlayer(
+  character: CharacterId = 'ripley',
+  difficulty: DifficultyId = 'normal'
+): PlayerSave {
+  const hand = character === 'alien' ? 'claws' : 'cutter';
+  const ripley = character === 'ripley';
   return {
+    ...PROGRESS,
+    difficulty,
     character,
     x: 0,
     z: 0,
     yaw: 0,
     health: MAX_HEALTH,
-    weapons: ['cutter'],
-    weapon: 'cutter',
-    ammo: { rivets: 0, shells: 0, cells: 0 },
+    weapons: ripley ? [hand, 'flamer'] : [hand],
+    weapon: hand,
+    ammo: { rivets: 0, shells: 0, cells: 0, fuel: ripley ? 120 : 0 },
     armor: null,
     pack: []
   };
@@ -236,6 +387,7 @@ export const createWorld = Effect.fn('createWorld')(function* (
   const level = parseLevel(LEVELS[index]);
   const killed = save ? [...save.killed] : [];
   const taken = save ? [...save.taken] : [];
+  const broken = save ? [...save.broken] : [];
   const unlocked = new Set(save?.unlocked);
   // Keycards belong to their level, so they stay behind when the lift goes down.
   const from = save?.player ?? {
@@ -249,11 +401,12 @@ export const createWorld = Effect.fn('createWorld')(function* (
   if (save)
     [...save.seen].forEach((flag, i) => (seen[i] = flag === '1' ? 1 : 0));
 
+  const crates = level.crates
+    .map((crate) => cell(level, crate.x, crate.z))
+    .filter((id) => !broken.includes(id));
   // A crate is low enough to jump onto. A terminal is not.
   const blocks = new Map([
-    ...level.crates.map(
-      (crate) => [cell(level, crate.x, crate.z), CRATE] as const
-    ),
+    ...crates.map((id) => [id, CRATE] as const),
     ...level.terminals.map(
       (terminal) => [cell(level, terminal.x, terminal.z), CEILING] as const
     )
@@ -268,6 +421,11 @@ export const createWorld = Effect.fn('createWorld')(function* (
       ammo: { ...from.ammo },
       armor: from.armor && { ...from.armor },
       pack: [...from.pack],
+      stats: { ...from.stats },
+      tiers: { ...from.tiers },
+      fitted: { ...from.fitted },
+      loot: [...from.loot],
+      struck: null,
       y: ground({ level, blocks }, from.x, from.z),
       body: newBody(),
       arm: newArm(),
@@ -277,7 +435,14 @@ export const createWorld = Effect.fn('createWorld')(function* (
     enemies: level.enemies
       .filter((spawn) => !killed.includes(spawn.id))
       .map((spawn) =>
-        spawnEnemy(level, spawn.id, spawn.kind, spawn.x, spawn.z)
+        spawnEnemy(
+          level,
+          spawn.id,
+          spawn.kind,
+          spawn.x,
+          spawn.z,
+          from.difficulty
+        )
       ),
     projectiles: [],
     doors: new Map(
@@ -285,16 +450,24 @@ export const createWorld = Effect.fn('createWorld')(function* (
         spawn.id,
         {
           spawn,
-          state: newDoor(spawn.key !== null && !unlocked.has(spawn.id)),
+          state: newDoor(
+            (spawn.key !== null || spawn.secret) && !unlocked.has(spawn.id)
+          ),
           open: 0,
           timer: 0
         }
       ])
     ),
     blocks,
+    crates: new Map(crates.map((id) => [id, CRATE_HEALTH])),
     pickups: level.pickups.filter((spawn) => !taken.includes(spawn.id)),
+    drops: [],
+    bursts: [],
+    tracker: { blips: [], wait: 0 },
+    heart: 0,
     killed,
     taken,
+    broken,
     seen,
     flow: new Int16Array(level.width * level.depth),
     flowCell: -1,
@@ -322,8 +495,9 @@ export const createWorld = Effect.fn('createWorld')(function* (
 export function toSave(world: World): SaveGame {
   const { player } = world;
   return {
-    version: 1,
+    version: 2,
     level: world.index,
+    broken: [...world.broken],
     player: {
       character: player.character,
       x: player.x,
@@ -334,12 +508,23 @@ export function toSave(world: World): SaveGame {
       weapon: player.weapon,
       ammo: { ...player.ammo },
       armor: player.armor && { ...player.armor },
-      pack: [...player.pack]
+      pack: [...player.pack],
+      difficulty: player.difficulty,
+      xp: player.xp,
+      points: player.points,
+      stats: { ...player.stats },
+      scrap: player.scrap,
+      tiers: { ...player.tiers },
+      fitted: { ...player.fitted },
+      loot: [...player.loot]
     },
     killed: [...world.killed],
     taken: [...world.taken],
     unlocked: [...world.doors.values()]
-      .filter((door) => door.spawn.key && door.state.value !== 'locked')
+      .filter(
+        (door) =>
+          (door.spawn.key || door.spawn.secret) && door.state.value !== 'locked'
+      )
       .map((door) => door.spawn.id),
     seen: Array.from(world.seen, (flag) => (flag ? '1' : '0')).join(''),
     kills: world.kills,
@@ -352,8 +537,12 @@ function spawnEnemy(
   id: number,
   kind: EnemyId,
   x: number,
-  z: number
+  z: number,
+  difficulty: DifficultyId
 ): Enemy {
+  const max = Math.round(
+    ENEMIES[kind].health * DIFFICULTIES[difficulty].health
+  );
   return {
     id,
     kind,
@@ -361,10 +550,14 @@ function spawnEnemy(
     x,
     z,
     y: level.floor[cell(level, x, z)],
-    health: ENEMIES[kind].health,
+    health: max,
+    max,
     ai: newEnemy(),
     timer: 0,
     special: 6,
+    leap: 0.6,
+    dash: null,
+    enraged: false,
     unseen: 0,
     flash: 0,
     age: 0
@@ -374,7 +567,7 @@ function spawnEnemy(
 export const isAlive = (enemy: Enemy) => enemy.ai.value !== 'dead';
 
 export const isEnraged = (enemy: Enemy) =>
-  enemy.def.boss && enemy.health < enemy.def.health / 2;
+  enemy.def.boss && enemy.health < enemy.max / 2;
 
 export const bossOf = (world: World) =>
   world.enemies.find((enemy) => enemy.def.boss && isAlive(enemy));
@@ -568,12 +761,20 @@ const chart = (world: World) =>
     }
   });
 
-const harm = Effect.fnUntraced(function* (world: World, damage: number) {
+const harm = Effect.fnUntraced(function* (
+  world: World,
+  amount: number,
+  from?: { x: number; z: number }
+) {
   const { player } = world;
+  const damage = amount * DIFFICULTIES[player.difficulty].damage;
   let taken = damage;
+  player.struck = from
+    ? Math.atan2(from.x - player.x, player.z - from.z) - player.yaw
+    : null;
 
   if (player.armor) {
-    const absorbed = damage * ARMOR[player.armor.id].absorb;
+    const absorbed = damage * player.armor.absorb;
     taken -= absorbed;
     player.armor.durability -= absorbed;
     if (player.armor.durability <= 0) {
@@ -587,6 +788,124 @@ const harm = Effect.fnUntraced(function* (world: World, damage: number) {
   yield* sound('hurt');
 });
 
+// Experience raises the character level; each new level gives a point to spend and fills the health.
+const earn = Effect.fnUntraced(function* (world: World, xp: number) {
+  const { player } = world;
+  const before = levelOf(player.xp);
+  player.xp += xp;
+  const level = levelOf(player.xp);
+  if (level === before) return;
+  player.points += level - before;
+  player.health = maxHealth(player);
+  yield* sound('levelup');
+  yield* say(world, `Level ${level}. Spend your point in the pack.`);
+});
+
+const pick = <T>(from: readonly T[]) =>
+  Effect.map(Random.next, (roll) => from[Math.floor(roll * from.length)]);
+
+// Leaves a found weapon or armor on the floor. `best` makes it as rare as loot gets.
+const drop = Effect.fnUntraced(function* (
+  world: World,
+  x: number,
+  z: number,
+  best = false
+) {
+  const roll = yield* Random.next;
+  const rarity: RarityId =
+    best || roll > 0.9 ? 'epic' : roll > 0.6 ? 'rare' : 'uncommon';
+  const weapons: WeaponId[] =
+    world.player.character === 'alien'
+      ? ['claws']
+      : WEAPON_IDS.filter(
+          (id) => id !== 'claws' && WEAPONS[id].slot <= world.index + 3
+        );
+  const kind = yield* pick([...weapons, ...ARMOR_IDS]);
+  const bonuses =
+    kind in ARMOR
+      ? ARMOR_BONUSES
+      : WEAPON_BONUSES.filter(
+          (id) => id !== 'steady' || WEAPONS[kind as WeaponId].spread > 0
+        );
+  const bonus: Record<string, number> = {};
+  for (let i = 0; i <= RARITY_IDS.indexOf(rarity); i++) {
+    const id = yield* pick(bonuses);
+    bonus[id] = (bonus[id] ?? 0) + 8 + Math.floor((yield* Random.next) * 8);
+  }
+  world.drops.push({
+    id: world.spawned++,
+    x,
+    y: world.level.floor[cell(world.level, x, z)],
+    z,
+    loot: { kind, rarity, bonus }
+  });
+});
+
+const DROP_CHANCE: Partial<Record<EnemyId, number>> = { android: 0.3, egg: 0 };
+
+// An enemy dies. An egg that opened dies too, but that is no kill.
+const slay = Effect.fnUntraced(function* (
+  world: World,
+  enemy: Enemy,
+  hatched = false
+) {
+  const { player } = world;
+  enemy.ai = nextEnemy(enemy.ai, 'DIE');
+  enemy.age = 0;
+  if (enemy.id < world.level.width * world.level.depth) {
+    world.killed.push(enemy.id);
+  }
+  if (hatched) return;
+
+  world.kills++;
+  yield* sound(enemy.def.boss ? 'roar' : 'kill');
+  if (enemy.kind !== 'android' && enemy.kind !== 'egg') {
+    world.pools.push({
+      x: enemy.x,
+      y: world.level.floor[cell(world.level, enemy.x, enemy.z)],
+      z: enemy.z,
+      radius: enemy.def.radius * 1.5 + 0.3,
+      state: newPool()
+    });
+  }
+  player.scrap +=
+    Math.ceil(enemy.def.xp / 5) + Math.floor((yield* Random.next) * 4);
+  if (
+    enemy.def.boss ||
+    (yield* Random.next) < (DROP_CHANCE[enemy.kind] ?? 0.12)
+  ) {
+    yield* drop(world, enemy.x, enemy.z, enemy.def.boss);
+  }
+  yield* earn(world, enemy.def.xp);
+  if (enemy.def.boss)
+    yield* say(world, `${enemy.def.name} is dead. The lift is open.`);
+});
+
+// A crate takes a few hits, then breaks open and stops being a step.
+const smash = Effect.fnUntraced(function* (
+  world: World,
+  id: number,
+  damage: number
+) {
+  const left = (world.crates.get(id) ?? 0) - damage;
+  const x = (id % world.level.width) + 0.5;
+  const z = Math.floor(id / world.level.width) + 0.5;
+  world.bursts.push({ kind: 'splinter', x, y: world.level.floor[id] + 0.5, z });
+  if (left > 0) {
+    world.crates.set(id, left);
+    return;
+  }
+  world.crates.delete(id);
+  world.blocks.delete(id);
+  world.broken.push(id);
+  world.flowCell = -1;
+  const scrap = 6 + Math.floor((yield* Random.next) * 9);
+  world.player.scrap += scrap;
+  yield* sound('smash');
+  yield* say(world, `${scrap} scrap from the crate`);
+  if ((yield* Random.next) < 0.2) yield* drop(world, x, z);
+});
+
 const wound = Effect.fnUntraced(function* (
   world: World,
   enemy: Enemy,
@@ -595,26 +914,24 @@ const wound = Effect.fnUntraced(function* (
   if (!isAlive(enemy)) return;
   enemy.health -= damage;
   enemy.flash = 0.12;
+  world.bursts.push(
+    {
+      kind: enemy.kind === 'android' ? 'milk' : 'acid',
+      x: enemy.x,
+      y: enemy.y + enemy.def.height * 0.6,
+      z: enemy.z
+    },
+    {
+      kind: 'number',
+      x: enemy.x,
+      y: enemy.y + enemy.def.height + 0.25,
+      z: enemy.z,
+      value: Math.round(damage)
+    }
+  );
 
   if (enemy.health <= 0) {
-    enemy.ai = nextEnemy(enemy.ai, 'DIE');
-    enemy.age = 0;
-    world.kills++;
-    if (enemy.id < world.level.width * world.level.depth) {
-      world.killed.push(enemy.id);
-    }
-    yield* sound(enemy.def.boss ? 'roar' : 'kill');
-    if (enemy.kind !== 'android') {
-      world.pools.push({
-        x: enemy.x,
-        y: world.level.floor[cell(world.level, enemy.x, enemy.z)],
-        z: enemy.z,
-        radius: enemy.def.radius * 1.5 + 0.3,
-        state: newPool()
-      });
-    }
-    if (enemy.def.boss)
-      yield* say(world, `${enemy.def.name} is dead. The lift is open.`);
+    yield* slay(world, enemy);
     return;
   }
 
@@ -629,7 +946,9 @@ const wound = Effect.fnUntraced(function* (
 
 const fire = Effect.fnUntraced(function* (world: World) {
   const { player } = world;
-  const weapon = WEAPONS[player.weapon];
+  const weapon = wield(player, player.weapon);
+  const melee = !weapon.ammo;
+  const flame = player.weapon === 'flamer';
 
   if (weapon.ammo && player.ammo[weapon.ammo] <= 0) {
     yield* sound('empty');
@@ -640,13 +959,15 @@ const fire = Effect.fnUntraced(function* (world: World) {
   if (weapon.ammo) player.ammo[weapon.ammo]--;
   player.arm = nextArm(player.arm, { type: 'FIRE', wait: weapon.cooldown });
   yield* sound(
-    player.weapon === 'cutter'
+    melee
       ? 'swing'
-      : player.weapon === 'scatter'
-        ? 'scatter'
-        : player.weapon === 'lance'
-          ? 'lance'
-          : 'shot'
+      : flame
+        ? 'flame'
+        : player.weapon === 'scatter'
+          ? 'scatter'
+          : player.weapon === 'lance'
+            ? 'lance'
+            : 'shot'
   );
 
   if (weapon.projectile) {
@@ -685,7 +1006,36 @@ const fire = Effect.fnUntraced(function* (world: World) {
       nearest = along;
       target = enemy;
     }
-    if (target) yield* wound(world, target, weapon.damage);
+    const y = player.y + eyeHeight(player) - 0.2;
+    if (flame) {
+      world.bursts.push({
+        kind: 'flame',
+        x: player.x + dx * 0.8,
+        y,
+        z: player.z + dz * 0.8,
+        dx,
+        dz
+      });
+    }
+    if (target) {
+      yield* wound(world, target, weapon.damage);
+    } else if (reach < weapon.range) {
+      // The shot ended on something solid: a crate takes the hit, anything else throws sparks.
+      const id = cell(
+        world.level,
+        player.x + dx * (reach + 0.01),
+        player.z + dz * (reach + 0.01)
+      );
+      if (world.crates.has(id)) yield* smash(world, id, weapon.damage);
+      else if (!melee && !flame) {
+        world.bursts.push({
+          kind: 'spark',
+          x: player.x + dx * (reach - 0.05),
+          y,
+          z: player.z + dz * (reach - 0.05)
+        });
+      }
+    }
   }
 });
 
@@ -697,13 +1047,22 @@ const collect = Effect.fnUntraced(function* (
   const kind = pickup.kind;
 
   const addAmmo = (ammo: AmmoId) => {
-    if (player.ammo[ammo] >= AMMO_MAX[ammo]) return false;
-    player.ammo[ammo] = Math.min(
-      AMMO_MAX[ammo],
-      player.ammo[ammo] + AMMO_PICKUP[ammo]
-    );
+    const max = ammoMax(player, ammo);
+    if (player.ammo[ammo] >= max) return false;
+    player.ammo[ammo] = Math.min(max, player.ammo[ammo] + AMMO_PICKUP[ammo]);
     return true;
   };
+
+  if (
+    player.character === 'alien' &&
+    (kind.startsWith('ammo-') || kind in WEAPONS)
+  ) {
+    // The Alien has no use for guns, so it takes them apart.
+    player.scrap += 10;
+    yield* say(world, 'Torn apart for 10 scrap');
+    yield* sound('scrap');
+    return true;
+  }
 
   if (kind.startsWith('ammo-')) {
     if (!addAmmo(kind.slice(5) as AmmoId)) return false;
@@ -720,8 +1079,7 @@ const collect = Effect.fnUntraced(function* (
   } else if (kind.startsWith('key-')) {
     player.pack.push(kind as PackItem);
   } else if (kind in ARMOR && !player.armor) {
-    const armor = kind as ArmorId;
-    player.armor = { id: armor, durability: ARMOR[armor].durability };
+    player.armor = wear(kind as ArmorId);
   } else {
     if (packCount(player.pack) >= PACK_SLOTS) {
       if (world.messageTime <= 0) yield* say(world, 'Your pack is full');
@@ -735,7 +1093,11 @@ const collect = Effect.fnUntraced(function* (
   return true;
 });
 
-const updateDoors = Effect.fnUntraced(function* (world: World, dt: number) {
+const updateDoors = Effect.fnUntraced(function* (
+  world: World,
+  dt: number,
+  use: boolean
+) {
   const { player } = world;
 
   for (const door of world.doors.values()) {
@@ -750,7 +1112,16 @@ const updateDoors = Effect.fnUntraced(function* (world: World, dt: number) {
     );
     const before = door.state.value;
 
-    if (before === 'locked' && playerNear) {
+    if (before === 'locked' && door.spawn.secret) {
+      if (playerNear && use) {
+        door.state = nextDoor(door.state, 'UNLOCK');
+        yield* sound('secret');
+        yield* earn(world, SECRET_XP);
+        yield* say(world, 'A hidden room');
+      } else if (playerNear && world.messageTime <= 0) {
+        yield* say(world, 'This wall sounds hollow. Try it.');
+      }
+    } else if (before === 'locked' && playerNear) {
       const key = `key-${door.spawn.key}` as PackItem;
       if (player.pack.includes(key)) {
         door.state = nextDoor(door.state, 'UNLOCK');
@@ -800,28 +1171,41 @@ const spit = (world: World, enemy: Enemy, angle: number, speed: number) =>
     });
   });
 
+// A facehugger that already knows where the player is.
+const hatch = (world: World, x: number, z: number) =>
+  Effect.sync(() => {
+    const brood = spawnEnemy(
+      world.level,
+      world.level.width * world.level.depth + world.spawned++,
+      'facehugger',
+      x,
+      z,
+      world.player.difficulty
+    );
+    brood.ai = nextEnemy(brood.ai, 'SEE');
+    world.enemies.push(brood);
+  });
+
+const brood = Effect.fnUntraced(function* (
+  world: World,
+  enemy: Enemy,
+  count: number
+) {
+  for (let i = 0; i < count; i++) {
+    const angle = (yield* Random.next) * Math.PI * 2;
+    const x = enemy.x + Math.sin(angle) * 1.4;
+    const z = enemy.z + Math.cos(angle) * 1.4;
+    if (!blocked(world, x, z, enemy.y, 0.3)) yield* hatch(world, x, z);
+  }
+});
+
 const unleash = Effect.fnUntraced(function* (world: World, enemy: Enemy) {
   const enraged = isEnraged(enemy);
   yield* sound('roar');
 
-  if (enemy.kind === 'alpha') {
-    for (let i = 0; i < (enraged ? 3 : 2); i++) {
-      const angle = (yield* Random.next) * Math.PI * 2;
-      const x = enemy.x + Math.sin(angle) * 1.4;
-      const z = enemy.z + Math.cos(angle) * 1.4;
-      if (blocked(world, x, z, enemy.y, 0.3)) continue;
-      const brood = spawnEnemy(
-        world.level,
-        world.level.width * world.level.depth + world.spawned++,
-        'facehugger',
-        x,
-        z
-      );
-      brood.ai = nextEnemy(brood.ai, 'SEE');
-      world.enemies.push(brood);
-    }
-    return;
-  }
+  if (enemy.kind === 'alpha')
+    return yield* brood(world, enemy, enraged ? 3 : 2);
+  if (enraged) yield* brood(world, enemy, 2);
 
   const count = enraged ? 18 : 11;
   const offset = (yield* Random.next) * Math.PI;
@@ -829,6 +1213,8 @@ const unleash = Effect.fnUntraced(function* (world: World, enemy: Enemy) {
     yield* spit(world, enemy, offset + (i / count) * Math.PI * 2, 5);
   }
 });
+
+export const LEAP_SECONDS = 0.4;
 
 const updateEnemy = Effect.fnUntraced(function* (
   world: World,
@@ -852,6 +1238,25 @@ const updateEnemy = Effect.fnUntraced(function* (
   };
   enemy.timer -= dt;
 
+  if (enemy.kind === 'egg') {
+    const near = distance < def.reach && inSight;
+    if (enemy.ai.value === 'idle' && near) send('SEE');
+    if (enemy.ai.value === 'chase' && near) {
+      send('IN_REACH', def.windup);
+      yield* sound('hatch');
+    } else if (enemy.ai.value === 'windup' && enemy.timer <= 0) {
+      yield* slay(world, enemy, true);
+      yield* hatch(world, enemy.x, enemy.z);
+    }
+    return;
+  }
+
+  if (isEnraged(enemy) && !enemy.enraged) {
+    enemy.enraged = true;
+    yield* sound('roar');
+    yield* say(world, `${def.name} is enraged`);
+  }
+
   switch (enemy.ai.value) {
     case 'idle':
     case 'search':
@@ -874,8 +1279,30 @@ const updateEnemy = Effect.fnUntraced(function* (
         return send('SPECIAL', 0.9);
       }
 
+      // A facehugger leaps the last few steps, and so does the Alpha once it is enraged.
+      enemy.leap -= dt;
+      if (
+        (enemy.kind === 'facehugger' ||
+          (enemy.kind === 'alpha' && isEnraged(enemy))) &&
+        enemy.leap <= 0 &&
+        inSight &&
+        distance > 1.5 &&
+        distance < 5
+      ) {
+        enemy.leap = 3;
+        enemy.dash = { x: dx / distance, z: dz / distance };
+        yield* sound('leap');
+        return send('SPECIAL', 0.25);
+      }
+
       let tx = dx;
       let tz = dz;
+      // A xenomorph comes in from the side, each one from its own.
+      if (enemy.kind === 'xenomorph' && inSight && distance > 3) {
+        const swing = Math.min(distance * 0.6, 3) * (enemy.id % 2 ? 1 : -1);
+        tx -= (dz / distance) * swing;
+        tz += (dx / distance) * swing;
+      }
       if (!inSight) {
         const here = cell(world.level, enemy.x, enemy.z);
         let best = world.flow[here];
@@ -919,18 +1346,40 @@ const updateEnemy = Effect.fnUntraced(function* (
           yield* spit(world, enemy, aim + 0.25, 7);
         }
       } else if (inSight && distance < def.reach + 0.35) {
-        yield* harm(world, def.damage);
+        yield* harm(world, def.damage, enemy);
       }
       return;
 
     case 'special':
       if (enemy.timer > 0) return;
-      send('TIMER', 0.3);
-      yield* unleash(world, enemy);
+      send('TIMER', enemy.dash ? LEAP_SECONDS : 0.3);
+      if (!enemy.dash) yield* unleash(world, enemy);
+      return;
+
+    case 'unleash':
+      if (enemy.dash) {
+        const speed = def.speed * 3 * dt;
+        yield* move(
+          world,
+          enemy,
+          enemy.dash.x * speed,
+          enemy.dash.z * speed,
+          def.radius,
+          dt
+        );
+        // A leap lands one hit, then it is spent.
+        if (distance < def.radius + PLAYER_RADIUS + 0.35) {
+          enemy.dash = null;
+          yield* harm(world, def.damage, enemy);
+        }
+      }
+      if (enemy.timer <= 0) {
+        enemy.dash = null;
+        send('TIMER', def.recover);
+      }
       return;
 
     case 'strike':
-    case 'unleash':
       if (enemy.timer <= 0) send('TIMER', def.recover);
       return;
 
@@ -952,13 +1401,20 @@ const updateProjectiles = Effect.fnUntraced(function* (
     shot.z += shot.vz * dt;
     if (solidCell(world, shot.x, shot.z)) {
       shot.state = nextShot(shot.state);
+      const id = cell(world.level, shot.x, shot.z);
+      if (shot.friendly && world.crates.has(id)) {
+        yield* smash(world, id, shot.damage);
+      }
     } else if (!shot.friendly) {
       if (Math.hypot(shot.x - player.x, shot.z - player.z) > 0.45) continue;
       // A shot aimed at a standing head passes over a crouch.
       if (player.stance.context.duck > 0.5 && shot.y - player.y > DUCK_UNDER) {
         continue;
       }
-      yield* harm(world, shot.damage);
+      yield* harm(world, shot.damage, {
+        x: shot.x - shot.vx,
+        z: shot.z - shot.vz
+      });
       shot.state = nextShot(shot.state);
     } else {
       for (const enemy of world.enemies) {
@@ -993,6 +1449,57 @@ const updatePickups = Effect.fnUntraced(function* (world: World) {
     }
   }
   world.pickups = left;
+
+  const lying: Drop[] = [];
+  for (const found of world.drops) {
+    if (Math.hypot(found.x - player.x, found.z - player.z) > 0.7) {
+      lying.push(found);
+    } else if (player.loot.length >= LOOT_SLOTS) {
+      lying.push(found);
+      if (world.messageTime <= 0) {
+        yield* say(world, 'No room for more loot. Scrap some in the pack.');
+      }
+    } else {
+      player.loot.push(found.loot);
+      yield* say(world, `Found: ${lootName(found.loot)}`);
+      yield* sound('pickup');
+    }
+  }
+  world.drops = lying;
+});
+
+// The tracker sweeps faster the nearer the closest moving alien is, and a weak heart is heard.
+const scan = Effect.fnUntraced(function* (world: World, dt: number) {
+  const { player, tracker } = world;
+  tracker.wait -= dt;
+  if (tracker.wait <= 0) {
+    const range = trackerRange(player);
+    const sin = Math.sin(player.yaw);
+    const cos = Math.cos(player.yaw);
+    tracker.blips = world.enemies
+      .filter(
+        (enemy) =>
+          isAlive(enemy) && enemy.kind !== 'egg' && enemy.ai.value !== 'idle'
+      )
+      .map((enemy) => {
+        const dx = (enemy.x - player.x) / range;
+        const dz = (enemy.z - player.z) / range;
+        return { x: dx * cos + dz * sin, y: dx * sin - dz * cos };
+      })
+      .filter((blip) => Math.hypot(blip.x, blip.y) <= 1);
+    const nearest = Math.min(
+      1,
+      ...tracker.blips.map((blip) => Math.hypot(blip.x, blip.y))
+    );
+    tracker.wait = tracker.blips.length > 0 ? 0.25 + nearest * 0.9 : 1.2;
+    if (tracker.blips.length > 0) yield* sound('ping');
+  }
+
+  world.heart -= dt;
+  if (player.health > 0 && player.health <= 30 && world.heart <= 0) {
+    world.heart = 0.8;
+    yield* sound('heart');
+  }
 });
 
 const updatePools = Effect.fnUntraced(function* (world: World, dt: number) {
@@ -1002,6 +1509,7 @@ const updatePools = Effect.fnUntraced(function* (world: World, dt: number) {
   world.pools = world.pools.filter((pool) => pool.state.value !== 'dry');
 
   if (
+    player.character !== 'alien' &&
     player.body.context.burn === 0 &&
     player.stance.context.air < POOL_CLEAR &&
     world.pools.some(
@@ -1022,6 +1530,7 @@ export const step = Effect.fnUntraced(function* (input: Input, dt: number) {
   if (world.outcome.value !== 'playing') return;
   const { player, level } = world;
 
+  world.bursts.length = 0;
   world.seconds += dt;
   world.messageTime = Math.max(0, world.messageTime - dt);
   player.body = nextBody(player.body, { type: 'TICK', dt });
@@ -1030,6 +1539,7 @@ export const step = Effect.fnUntraced(function* (input: Input, dt: number) {
   const length = Math.hypot(input.forward, input.strafe);
   const speed =
     (PLAYER_SPEED *
+      (1 + 0.04 * player.stats.agility) *
       (player.body.context.stim > 0 ? 1.35 : 1) *
       (player.stance.value === 'crouching' ? 0.5 : 1) *
       dt) /
@@ -1050,7 +1560,8 @@ export const step = Effect.fnUntraced(function* (input: Input, dt: number) {
     dt,
     jump: input.jump,
     crouch: input.crouch,
-    lift
+    lift,
+    spring: 1 + 0.05 * player.stats.agility
   });
 
   if (input.slot !== null) {
@@ -1069,11 +1580,12 @@ export const step = Effect.fnUntraced(function* (input: Input, dt: number) {
 
   yield* chart(world);
   yield* look(world);
-  yield* updateDoors(world, dt);
+  yield* updateDoors(world, dt, input.use);
   for (const enemy of world.enemies) yield* updateEnemy(world, enemy, dt);
   yield* updateProjectiles(world, dt);
   yield* updatePickups(world);
   yield* updatePools(world, dt);
+  yield* scan(world, dt);
 
   if (player.health <= 0) {
     player.body = nextBody(player.body, { type: 'DIE' });
@@ -1092,6 +1604,7 @@ export const step = Effect.fnUntraced(function* (input: Input, dt: number) {
       }
     } else {
       world.outcome = nextOutcome(world.outcome, 'EXIT');
+      yield* earn(world, DECK_XP);
       yield* report({ type: 'exit' });
     }
   }
@@ -1117,11 +1630,11 @@ export const useItem = Effect.fn('useItem')(function* (index: number) {
     return yield* new PackError({ reason: 'keycard' });
 
   if (item === 'medkit' || item === 'stim') {
-    if (item === 'medkit' && player.health >= MAX_HEALTH) {
+    if (item === 'medkit' && player.health >= maxHealth(player)) {
       return yield* new PackError({ reason: 'health-full' });
     }
     player.health = Math.min(
-      MAX_HEALTH,
+      maxHealth(player),
       player.health + (item === 'medkit' ? MEDKIT_HEAL : STIM_HEAL)
     );
     if (item === 'stim') {
@@ -1131,7 +1644,7 @@ export const useItem = Effect.fn('useItem')(function* (index: number) {
       });
     }
   } else if (item === 'vest' || item === 'hardsuit') {
-    player.armor = { id: item, durability: ARMOR[item].durability };
+    player.armor = wear(item);
   }
   player.pack.splice(index, 1);
   yield* sound('pickup');
@@ -1152,3 +1665,90 @@ export const selectWeapon = Effect.fn('selectWeapon')(function* (
   const { player } = yield* Game;
   if (player.weapons.includes(weapon)) player.weapon = weapon;
 });
+
+export const spendPoint = Effect.fn('spendPoint')(function* (stat: StatId) {
+  const { player } = yield* Game;
+  if (player.points <= 0) return yield* new PackError({ reason: 'no-points' });
+  if (player.stats[stat] >= STAT_MAX) {
+    return yield* new PackError({ reason: 'stat-full' });
+  }
+  player.points--;
+  player.stats[stat]++;
+  if (stat === 'vigor') player.health += 10;
+  yield* sound('buy');
+});
+
+export const upgradeWeapon = Effect.fn('upgradeWeapon')(function* (
+  weapon: WeaponId
+) {
+  const { player } = yield* Game;
+  const tier = tierOf(player, weapon);
+  if (!player.weapons.includes(weapon) || tier >= TIER_COSTS.length) {
+    return yield* new PackError({ reason: 'maxed' });
+  }
+  if (player.scrap < TIER_COSTS[tier]) {
+    return yield* new PackError({ reason: 'no-scrap' });
+  }
+  player.scrap -= TIER_COSTS[tier];
+  player.tiers[weapon] = tier + 1;
+  yield* sound('buy');
+});
+
+// One scrap mends two points of armor, as far as the scrap goes.
+export const repairArmor = Effect.fn('repairArmor')(function* () {
+  const { player } = yield* Game;
+  const { armor } = player;
+  const cost = armor ? Math.ceil((armor.max - armor.durability) / 2) : 0;
+  if (!armor || cost === 0)
+    return yield* new PackError({ reason: 'no-repair' });
+  const spent = Math.min(cost, player.scrap);
+  if (spent === 0) return yield* new PackError({ reason: 'no-scrap' });
+  player.scrap -= spent;
+  armor.durability = Math.min(armor.max, armor.durability + spent * 2);
+  yield* sound('buy');
+});
+
+// Puts found loot to use. Armor replaces what is worn; a weapon's old version goes back among the loot.
+export const fitLoot = Effect.fn('fitLoot')(function* (index: number) {
+  const { player } = yield* Game;
+  const loot = player.loot[index];
+  if (!loot) return yield* new PackError({ reason: 'empty-slot' });
+  if (loot.kind in ARMOR) {
+    player.armor = wear(loot.kind as ArmorId, loot.bonus);
+    player.loot.splice(index, 1);
+  } else {
+    const weapon = loot.kind as WeaponId;
+    const before = player.fitted[weapon];
+    player.fitted[weapon] = loot;
+    if (!player.weapons.includes(weapon)) player.weapons.push(weapon);
+    player.loot.splice(index, 1, ...(before ? [before] : []));
+  }
+  yield* sound('pickup');
+});
+
+export const scrapLoot = Effect.fn('scrapLoot')(function* (index: number) {
+  const { player } = yield* Game;
+  const loot = player.loot[index];
+  if (!loot) return yield* new PackError({ reason: 'empty-slot' });
+  player.scrap += RARITIES[loot.rarity].scrap;
+  player.loot.splice(index, 1);
+  yield* sound('scrap');
+});
+
+// What the level report shows when the lift is reached.
+export function tally(world: World) {
+  const { level, player } = world;
+  const aliens = level.enemies.filter((spawn) => spawn.kind !== 'egg');
+  const hidden = [...world.doors.values()].filter((door) => door.spawn.secret);
+  return {
+    killed: aliens.filter((spawn) => world.killed.includes(spawn.id)).length,
+    aliens: aliens.length,
+    secrets: hidden.filter((door) => door.state.value !== 'locked').length,
+    hidden: hidden.length,
+    seconds: Math.round(world.seconds),
+    level: levelOf(player.xp),
+    xp: player.xp
+  };
+}
+
+export type Tally = ReturnType<typeof tally>;

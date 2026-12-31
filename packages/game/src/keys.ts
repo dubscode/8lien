@@ -12,7 +12,7 @@ export const ACTIONS = {
   jump: 'Jump',
   crouch: 'Crouch',
   fire: 'Fire',
-  use: 'Use a terminal',
+  use: 'Use',
   next: 'Next weapon',
   medkit: 'Use a medkit',
   stim: 'Use a stim',
@@ -45,7 +45,7 @@ export const DEFAULT_KEYS: Bindings = {
 
 // The weapon slot that a number key picks, or 0 for any other key.
 export const slotOf = (code: string) =>
-  /^Digit[1-5]$/.test(code) ? Number(code.slice(5)) : 0;
+  /^Digit[1-6]$/.test(code) ? Number(code.slice(5)) : 0;
 
 // Keys with a fixed job: pause, choosing in a screen, moving focus and the weapon slots.
 const fixed = (code: string) =>

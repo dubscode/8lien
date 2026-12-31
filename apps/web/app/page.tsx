@@ -1,4 +1,4 @@
-import { CAST, CharacterId, ENEMIES, EnemyId, LEVELS } from '@8lien/game';
+import { CAST, CharacterId, AlienId, ENEMIES, LEVELS } from '@8lien/game';
 
 import Image from 'next/image';
 import Link from 'next/link';
@@ -7,7 +7,7 @@ import { portraits } from '@/lib/portraits';
 import { sprites } from '@/lib/game';
 
 // Each enemy's share of the corridor's width, smallest to largest.
-const HORDE: readonly (readonly [EnemyId, string])[] = [
+const HORDE: readonly (readonly [AlienId, string])[] = [
   ['facehugger', 'w-[12%]'],
   ['chestburster', 'w-[13%]'],
   ['xenomorph', 'w-[17%]'],

@@ -222,8 +222,13 @@ const GRAVITY = 12;
 const DUCK_RATE = 8;
 
 type Stance = { air: number; rise: number; duck: number };
-// `lift` is how far the floor under the player rose in this frame.
-type StanceTick = Tick & { jump: boolean; crouch: boolean; lift: number };
+// `lift` is how far the floor under the player rose in this frame, `spring` how much stronger than usual a jump is.
+type StanceTick = Tick & {
+  jump: boolean;
+  crouch: boolean;
+  lift: number;
+  spring: number;
+};
 
 // How the player stands. `air` is the height above the floor, `duck` how far down a crouch is, from 0 to 1.
 export const stanceMachine = setup({
@@ -235,7 +240,7 @@ export const stanceMachine = setup({
     raise: assign(({ context, event }) => ({
       duck: spend(context.duck, DUCK_RATE * event.dt)
     })),
-    launch: assign({ rise: JUMP_SPEED }),
+    launch: assign(({ event }) => ({ rise: JUMP_SPEED * event.spring })),
     fly: assign(({ context, event }) => {
       const rise = context.rise - GRAVITY * event.dt;
       return {

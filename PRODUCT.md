@@ -25,7 +25,7 @@ People who want a short retro game session in the browser and come back to conti
 ## Capabilities and Constraints
 
 - No pricing, no purchases and no marketing claims.
-- The 3D game is the maze game in 3D, not a new property. It uses the maze game's cast and sprites: the player is Ripley, Hicks, Bishop or the Alien; the enemies are the facehugger, the xenomorph, the chestburster and the android; the way out is the airlock.
+- The 3D game is the maze game in 3D, not a new property. It uses the maze game's cast and sprites: the player is Ripley, Hicks, Bishop or the Alien; the enemies are the facehugger, the xenomorph, the chestburster and the android, with eggs in the hive decks that release facehuggers; the way out is the airlock.
 - New characters, species, names or lore are not invented for it.
 
 ## Brand Commitments
