@@ -1,4 +1,4 @@
-import { ItemId, WeaponId } from './content';
+import { ItemId, WEAPON_IDS, WeaponId } from './content';
 import { Pix, mulberry, sheet, tint } from './pix';
 
 const C = {
@@ -414,6 +414,24 @@ const ITEMS: Record<ItemId, (p: Pix) => void> = {
     p.rect(11, 11, 10, 14, C.plasma);
     p.rect(13, 5, 6, 3, C.steel);
     p.rect(13, 13, 2, 8, C.white);
+  },
+  claws(p) {
+    p.disc(13, 22, 9, 7, 0x1a2230);
+    for (const x of [6, 12, 18]) p.line(x, 18, x + 8, 5, C.white, 2);
+  },
+  flamer(p) {
+    p.rect(3, 16, 9, 12, C.hazard);
+    p.rect(5, 13, 5, 3, C.steel);
+    p.rect(10, 13, 16, 5, C.steelDark);
+    p.rect(12, 18, 5, 8, C.steel);
+    p.tri(26, 11, 31, 15, 26, 20, C.ember);
+    p.set(28, 15, C.amber);
+  },
+  'ammo-fuel'(p) {
+    p.rect(9, 9, 14, 18, C.hazard);
+    p.rect(9, 15, 14, 4, C.ink);
+    p.rect(13, 5, 6, 4, C.steel);
+    p.tri(16, 20, 13, 25, 19, 25, C.ember);
   }
 };
 
@@ -424,55 +442,325 @@ function keycard(p: Pix, color: number) {
   p.rect(16, 16, 8, 2, C.white);
 }
 
-// First-person weapons, 96 pixels square: frame 0 at rest, frame 1 firing.
+const VIEW = 96;
+const GLOVE = 0x3d4350;
+const HIDE = 0x1a2230;
+
+// A tube seen from behind, lit from the upper left.
+function tube(p: Pix, x: number, y: number, w: number, h: number, c: number) {
+  const band = Math.max(1, Math.round(w * 0.28));
+  p.rect(x, y, w, h, tint(c, 0.5));
+  p.rect(x + 1, y, w - 2, h, c);
+  p.rect(x + 1, y, band, h, tint(c, 1.35));
+  p.rect(x + w - 1 - band, y, band, h, tint(c, 0.72));
+  p.rect(x, y, w, 1, tint(c, 1.5));
+}
+
+// A gloved fist around the weapon, with the forearm running off the bottom of the view.
+function fist(p: Pix, x: number, y: number) {
+  p.rect(x - 7, y + 5, 15, VIEW - y, tint(GLOVE, 0.6));
+  p.rect(x - 6, y + 5, 5, VIEW - y, GLOVE);
+  p.disc(x, y, 11, 8, tint(GLOVE, 0.6));
+  p.disc(x - 1, y - 1, 9, 6, GLOVE);
+  for (let i = 0; i < 4; i++) {
+    p.rect(x - 9 + i * 5, y - 6, 4, 4, tint(GLOVE, 1.3));
+  }
+}
+
+function blast(p: Pix, x: number, y: number, r: number, c: number) {
+  for (const [dx, dy] of [
+    [-1.5, -0.4],
+    [1.5, -0.4],
+    [0, -1.7],
+    [-1, -1.2],
+    [1, -1.2]
+  ]) {
+    p.tri(x - r / 3, y, x + r / 3, y, x + dx * r, y + dy * r, c);
+  }
+  p.disc(x, y, r, r * 0.8, c);
+  p.disc(x, y, r * 0.65, r * 0.5, tint(c, 1.4));
+  p.disc(x, y, r * 0.3, r * 0.25, C.white);
+}
+
+// First-person weapons, 96 pixels square, pointing up the view: at rest, then firing.
 const VIEWS: Record<WeaponId, (p: Pix, firing: boolean) => void> = {
   cutter(p, firing) {
-    const x = firing ? 30 : 44;
-    p.rect(x + 6, 60, 18, 36, C.steelDark);
-    p.rect(x + 2, 44, 26, 20, C.steel);
-    p.rect(x + 10, 20, 10, 26, C.steelLight);
-    p.line(x + 4, 22, x + 26, 22, C.teal, 3);
-    if (firing) p.line(x - 14, 8, x + 40, 30, C.crystal, 3);
+    const x = firing ? 34 : 48;
+    tube(p, x - 5, 46, 10, 50, C.steelDark);
+    tube(p, x - 10, 34, 20, 14, C.steel);
+    tube(p, x - 3, 14, 6, 22, C.steelLight);
+    p.line(x - 9, 16, x + 9, 16, C.teal, 3);
+    p.line(x - 6, 14, x + 6, 14, C.crystal, 1);
+    if (firing) {
+      p.line(x - 18, 6, x + 34, 26, C.teal, 4);
+      p.line(x - 16, 6, x + 32, 24, C.crystal, 2);
+    }
+    fist(p, x + 1, 66);
+  },
+  claws(p, firing) {
+    for (const side of [-1, 1]) {
+      const x = 48 + side * (firing ? 14 : 26);
+      const top = firing ? 34 : 50;
+      p.rect(x - 8, top + 12, 16, VIEW - top, tint(HIDE, 0.7));
+      p.rect(x - 7, top + 12, 5, VIEW - top, tint(HIDE, 1.8));
+      p.disc(x, top + 10, 11, 9, HIDE);
+      p.disc(x - 2, top + 8, 7, 5, tint(HIDE, 1.8));
+      for (const finger of [-1, 0, 1]) {
+        const fx = x + finger * 6;
+        p.line(fx, top + 4, fx - side * 4, top - 22, tint(HIDE, 1.4), 3);
+        p.line(fx - side * 4, top - 22, fx - side * 7, top - 32, C.white, 2);
+      }
+    }
+    if (firing) {
+      for (const x of [34, 48, 62]) p.line(x - 10, 4, x + 8, 30, C.crystal, 2);
+    }
   },
   pistol(p, firing) {
-    p.rect(40, 62, 20, 34, C.steelDark);
-    p.rect(36, 44, 28, 22, C.steel);
-    p.rect(44, 34, 12, 12, C.steelLight);
-    p.rect(40, 50, 20, 4, C.hazard);
-    if (firing) {
-      p.disc(50, 26, 12, 10, C.hazard);
-      p.disc(50, 28, 6, 5, C.white);
-    }
+    tube(p, 40, 38, 16, 34, C.steel);
+    p.rect(40, 50, 16, 3, C.hazard);
+    p.rect(45, 34, 6, 5, C.ink);
+    tube(p, 43, 70, 10, 26, C.steelDark);
+    if (firing) blast(p, 48, 24, 13, C.hazard);
+    fist(p, 49, 78);
   },
   scatter(p, firing) {
-    p.rect(34, 58, 32, 38, C.rust);
-    p.rect(34, 34, 14, 28, C.steelDark);
-    p.rect(52, 34, 14, 28, C.steelDark);
-    p.rect(37, 30, 8, 6, C.ink);
-    p.rect(55, 30, 8, 6, C.ink);
-    if (firing) {
-      p.disc(50, 20, 22, 12, C.hazard);
-      p.disc(50, 22, 12, 6, C.white);
-    }
+    tube(p, 35, 26, 12, 46, C.steelDark);
+    tube(p, 49, 26, 12, 46, C.steelDark);
+    p.rect(38, 24, 6, 3, C.ink);
+    p.rect(52, 24, 6, 3, C.ink);
+    tube(p, 37, 60, 22, 10, C.steel);
+    tube(p, 39, 70, 18, 26, C.rust);
+    if (firing) blast(p, 48, 14, 20, C.hazard);
+    fist(p, 49, 80);
   },
   repeater(p, firing) {
-    p.rect(38, 56, 26, 40, C.steelDark);
-    p.rect(34, 36, 34, 24, C.steel);
-    for (let y = 38; y < 58; y += 6) p.rect(34, y, 34, 2, C.teal);
-    p.rect(44, 24, 14, 14, C.steelLight);
-    if (firing) {
-      p.disc(51, 16, 9, 9, C.teal);
-      p.disc(51, 17, 4, 4, C.white);
+    tube(p, 44, 16, 9, 24, C.steelLight);
+    tube(p, 34, 36, 28, 34, C.steel);
+    for (let y = 40; y < 68; y += 6) {
+      p.rect(34, y, 28, 2, C.teal);
+      p.rect(35, y, 8, 1, C.crystal);
     }
+    tube(p, 41, 70, 14, 26, C.steelDark);
+    if (firing) blast(p, 48, 8, 10, C.teal);
+    fist(p, 49, 80);
   },
   lance(p, firing) {
-    p.rect(36, 60, 30, 36, C.steelDark);
-    p.rect(30, 38, 42, 26, C.violetDark);
-    p.rect(40, 16, 22, 26, C.steel);
-    p.rect(46, 20, 10, 36, firing ? C.white : C.plasma);
-    if (firing) p.disc(51, 10, 14, 10, C.plasma);
+    tube(p, 38, 16, 20, 28, C.steel);
+    p.rect(45, 12, 6, 44, firing ? C.white : C.plasma);
+    p.rect(46, 12, 2, 44, firing ? C.white : 0xffb0f4);
+    tube(p, 31, 42, 34, 26, C.violetDark);
+    p.rect(34, 50, 28, 3, C.plasma);
+    tube(p, 40, 68, 16, 28, C.steelDark);
+    if (firing) blast(p, 48, 8, 15, C.plasma);
+    fist(p, 49, 80);
+  },
+  flamer(p, firing) {
+    tube(p, 26, 46, 14, 36, C.hazard);
+    p.rect(26, 58, 14, 4, C.ink);
+    tube(p, 44, 22, 10, 50, C.steel);
+    tube(p, 42, 18, 14, 6, C.steelDark);
+    p.line(40, 52, 45, 44, C.steelDark, 3);
+    tube(p, 43, 70, 12, 26, C.steelDark);
+    p.disc(49, 14, 2, 3, C.blue);
+    if (firing) {
+      blast(p, 49, 6, 18, C.ember);
+      p.disc(49, 8, 9, 8, C.amber);
+    }
+    fist(p, 50, 80);
   }
 };
+
+// Every weapon's two frames in one row, in slot order.
+export function viewSheet() {
+  return sheet(
+    WEAPON_IDS.flatMap((weapon) =>
+      [false, true].map((firing) => {
+        const p = new Pix(VIEW, VIEW);
+        VIEWS[weapon](p, firing);
+        return p.finish();
+      })
+    )
+  );
+}
+
+// An egg: shut, swollen, opening, and the empty husk.
+export function eggSheet() {
+  const shell = 0x6b7340;
+  const dark = 0x3c4424;
+  const light = 0x9aa35c;
+  const hollow = 0x2a0f14;
+  return sheet(
+    [0, 1, 2, 3].map((pose) => {
+      const p = new Pix(64, 64);
+      for (const x of [12, 21, 43, 52]) {
+        p.line(x, 62, 32 + (x - 32) / 2, 54, dark, 3);
+      }
+      p.rect(15, 58, 34, 5, dark);
+      if (pose === 3) {
+        p.disc(32, 52, 16, 10, dark);
+        p.disc(32, 51, 14, 8, shell);
+        p.tri(19, 50, 8, 39, 23, 44, shell);
+        p.tri(45, 50, 56, 39, 41, 44, shell);
+        p.disc(32, 47, 10, 4, hollow);
+        return p.finish();
+      }
+      const swell = pose === 0 ? 0 : 1;
+      p.disc(32, 44, 15 + swell, 18, dark);
+      p.disc(31, 43, 13 + swell, 16, shell);
+      p.disc(27, 38, 5, 8, light);
+      if (pose < 2) {
+        p.line(26, 27, 38, 27, dark, 2);
+        p.line(32, 23, 32, 31, dark, 2);
+      } else {
+        p.tri(22, 31, 13, 15, 29, 26, shell);
+        p.tri(42, 31, 51, 15, 35, 26, shell);
+        p.tri(28, 26, 32, 9, 36, 26, light);
+        p.disc(32, 30, 8, 5, 0xc46a6a);
+        p.disc(32, 30, 5, 3, hollow);
+      }
+      return p.finish();
+    })
+  );
+}
+
+export const PROPS = [
+  'vent',
+  'console',
+  'sign',
+  'lamp',
+  'gauge',
+  'pod',
+  'vein'
+] as const;
+
+export type PropName = (typeof PROPS)[number];
+
+// Things fixed to a wall. `lit` draws only the parts that glow, for the layer that flickers.
+function prop(name: PropName, lit: boolean): Pix {
+  const p = new Pix(TILE, TILE);
+  const body = (draw: () => void) => {
+    if (!lit) draw();
+  };
+  switch (name) {
+    case 'vent':
+      body(() => {
+        p.rect(12, 20, 40, 26, C.steelDark);
+        p.rect(14, 22, 36, 22, C.ink);
+        for (let y = 24; y < 43; y += 4) {
+          p.rect(15, y, 34, 2, C.steel);
+          p.rect(15, y, 34, 1, C.steelLight);
+        }
+        for (const x of [13, 50]) {
+          for (const y of [21, 44]) p.set(x, y, C.steelLight);
+        }
+      });
+      break;
+    case 'console':
+      body(() => {
+        p.rect(13, 16, 38, 34, C.steelDark);
+        p.rect(14, 17, 36, 1, C.steelLight);
+        p.rect(16, 20, 32, 18, C.ink);
+        p.rect(17, 21, 30, 16, C.screen);
+        p.rect(16, 41, 32, 6, C.panel);
+      });
+      if (lit) {
+        for (const [y, w] of [
+          [23, 20],
+          [26, 12],
+          [29, 24],
+          [32, 16]
+        ]) {
+          p.rect(19, y, w, 1, C.green);
+        }
+        for (const [x, c] of [
+          [18, C.amber],
+          [24, C.red],
+          [30, C.green],
+          [36, C.amber],
+          [42, C.teal]
+        ]) {
+          p.rect(x, 43, 3, 2, c);
+        }
+      }
+      break;
+    case 'sign':
+      body(() => {
+        p.rect(14, 20, 36, 22, C.ink);
+        p.rect(19, 21, 26, 20, C.hazard);
+        for (let i = -20; i < 26; i += 8) {
+          p.line(19 + i, 41, 39 + i, 21, C.ink, 3);
+        }
+        p.rect(14, 20, 5, 22, C.ink);
+        p.rect(45, 20, 5, 22, C.ink);
+        p.rect(14, 20, 36, 1, C.ink);
+        p.rect(14, 41, 36, 1, C.ink);
+        p.rect(24, 26, 16, 10, C.ink);
+        p.tri(32, 27, 26, 34, 38, 34, C.hazard);
+      });
+      break;
+    case 'lamp':
+      body(() => {
+        p.rect(22, 8, 20, 30, C.steelDark);
+        p.rect(23, 9, 18, 1, C.steelLight);
+        p.rect(25, 12, 14, 22, C.ink);
+      });
+      if (lit) {
+        p.rect(26, 13, 12, 20, 0xdff4ff);
+        p.rect(28, 14, 6, 18, C.white);
+      }
+      break;
+    case 'gauge':
+      body(() => {
+        p.rect(12, 16, 40, 32, 0x524340);
+        p.rect(13, 17, 38, 1, 0x998880);
+        p.disc(24, 30, 8, 8, C.ink);
+        p.disc(24, 30, 6, 6, 0xd9cbb0);
+        p.disc(41, 30, 6, 6, C.ink);
+        p.disc(41, 30, 4, 4, 0xd9cbb0);
+        p.rect(15, 42, 34, 3, C.ink);
+      });
+      if (lit) {
+        p.line(24, 30, 28, 26, C.red, 1);
+        p.line(41, 30, 39, 27, C.red, 1);
+        for (let x = 16; x < 48; x += 4) p.rect(x, 43, 2, 1, C.ember);
+      }
+      break;
+    case 'pod':
+      body(() => {
+        p.disc(32, 34, 13, 16, 0x211d32);
+        p.disc(31, 33, 11, 14, 0x403751);
+        p.disc(28, 28, 4, 6, 0x625975);
+        for (const x of [20, 44]) p.line(x, 44, 32, 52, 0x211d32, 3);
+      });
+      if (lit) {
+        p.disc(33, 36, 4, 5, C.tealDark);
+        p.disc(33, 36, 2, 3, C.teal);
+      }
+      break;
+    case 'vein':
+      body(() => {
+        for (const [x, bend] of [
+          [22, 6],
+          [34, -5],
+          [44, 4]
+        ]) {
+          p.line(x, 6, x + bend, 30, 0x211d32, 5);
+          p.line(x + bend, 30, x - bend / 2, 58, 0x211d32, 5);
+          p.line(x, 6, x + bend, 30, 0x536081, 2);
+          p.line(x + bend, 30, x - bend / 2, 58, 0x536081, 2);
+        }
+      });
+      if (lit) {
+        p.disc(28, 30, 2, 2, C.teal);
+        p.disc(29, 30, 1, 1, C.crystal);
+      }
+      break;
+  }
+  return lit ? p : p.finish();
+}
+
+export const propSheet = (lit: boolean) =>
+  sheet(PROPS.map((name) => prop(name, lit)));
 
 export const ITEM_KINDS = Object.keys(ITEMS) as ItemId[];
 
@@ -515,21 +803,10 @@ export function poolSheet() {
   return sheet([p]);
 }
 
-// Data URLs for the interface: item icons and the first-person weapon frames.
+// Data URLs of the item icons, for the interface.
 export function interfaceArt() {
-  const url = (pix: Pix, scale: number) => sheet([pix], scale).toDataURL();
   const items = Object.fromEntries(
-    ITEM_KINDS.map((kind) => [kind, url(itemPix(kind), 2)])
+    ITEM_KINDS.map((kind) => [kind, sheet([itemPix(kind)], 2).toDataURL()])
   ) as Record<ItemId, string>;
-  const views = Object.fromEntries(
-    (Object.keys(VIEWS) as WeaponId[]).map((weapon) => [
-      weapon,
-      [false, true].map((firing) => {
-        const p = new Pix(96, 96);
-        VIEWS[weapon](p, firing);
-        return url(p.finish(), 3);
-      })
-    ])
-  ) as Record<WeaponId, string[]>;
-  return { items, views };
+  return { items };
 }

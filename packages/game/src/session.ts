@@ -1,13 +1,18 @@
 import {
   AMMO_NAMES,
-  ARMOR,
+  AlienId,
   AmmoId,
   ArmorId,
   CharacterId,
-  EnemyId,
+  DifficultyId,
   ITEM_NAMES,
+  Loot,
+  MAX_LEVEL,
+  StatId,
   WEAPONS,
-  WeaponId
+  WeaponId,
+  levelOf,
+  xpFor
 } from './content';
 import { Effect } from 'effect';
 import { createActor, fromCallback, setup } from 'xstate';
@@ -21,11 +26,18 @@ import {
   bossOf,
   createWorld,
   dropItem,
+  fitLoot,
+  maxHealth,
   nearTerminal,
+  repairArmor,
   say,
+  scrapLoot,
   selectWeapon,
+  spendPoint,
   step,
+  tally,
   toSave,
+  upgradeWeapon,
   useItem
 } from './world';
 import { Action, Bindings, DEFAULT_KEYS, actionFor, slotOf } from './keys';
@@ -37,7 +49,22 @@ import { Sounds } from './audio';
 export interface Hud {
   level: string;
   character: CharacterId;
+  difficulty: DifficultyId;
   health: number;
+  maxHealth: number;
+  // The character level, and how far the experience is into it.
+  rank: number;
+  xp: { into: number; span: number };
+  points: number;
+  stats: Record<StatId, number>;
+  scrap: number;
+  tiers: Record<string, number>;
+  fitted: Record<string, Loot>;
+  loot: Loot[];
+  // Moving aliens at the tracker's last sweep, in tracker widths: x to the right, y ahead.
+  tracker: { x: number; y: number }[];
+  // The side a hit came from, while the hit still shows.
+  hitFrom: 'front' | 'right' | 'back' | 'left' | 'all' | null;
   armor: { id: ArmorId; durability: number; max: number } | null;
   weapon: WeaponId;
   weapons: WeaponId[];
@@ -59,6 +86,8 @@ export interface MapView {
   walls: Uint8Array;
   seen: Uint8Array;
   doors: number[];
+  // Keycards still lying in the level. Only Bishop's map has them.
+  keys: { x: number; z: number }[];
   player: { x: number; z: number; yaw: number };
   exit: { x: number; z: number };
 }
@@ -81,8 +110,21 @@ const isHeld = (action: Action): action is keyof typeof HELD => action in HELD;
 const PACK_REFUSALS: Record<PackError['reason'], string> = {
   'empty-slot': 'Nothing there',
   keycard: 'Keycards stay in the pack',
-  'health-full': 'Health is full'
+  'health-full': 'Health is full',
+  'no-points': 'No points to spend',
+  'stat-full': 'That is as far as it goes',
+  'no-scrap': 'Not enough scrap',
+  maxed: 'Nothing more to fit',
+  'no-repair': 'The armor needs no repair'
 };
+
+// Which side a hit came from, from its angle off straight ahead.
+function sideOf(angle: number) {
+  const turn = Math.atan2(Math.sin(angle), Math.cos(angle));
+  if (Math.abs(turn) < Math.PI / 4) return 'front';
+  if (Math.abs(turn) > (Math.PI * 3) / 4) return 'back';
+  return turn > 0 ? 'right' : 'left';
+}
 
 // The frame loop: stopped, or running and asking the browser for each next frame.
 const loopMachine = setup({
@@ -154,7 +196,7 @@ export class Session {
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
-    sprites: Record<EnemyId, string>,
+    sprites: Record<AlienId, string>,
     private readonly report: (event: GameEvent) => void
   ) {
     this.renderer = new Renderer(canvas, sprites);
@@ -266,8 +308,13 @@ export class Session {
     this.keys = keys;
   }
 
+  setFlicker(flicker: boolean) {
+    this.renderer.flicker = flicker;
+  }
+
   start(index: number, carried: PlayerSave, save: SaveGame | null) {
     this.world = Effect.runSync(createWorld(index, carried, save));
+    Effect.runSync(this.sounds.ambience(this.world.level.def.theme));
     this.renderer.resize();
     this.renderer.load(this.world);
     this.renderer.draw(this.world);
@@ -276,6 +323,7 @@ export class Session {
 
   setRunning(running: boolean) {
     this.loop.send({ type: running ? 'RUN' : 'STOP' });
+    Effect.runSync(this.sounds.running(running));
   }
 
   private tick(now: number) {
@@ -317,14 +365,38 @@ export class Session {
     const { player } = world;
     const weapon = WEAPONS[player.weapon];
     const boss = bossOf(world);
+    const rank = levelOf(player.xp);
+    const hurt = player.body.value === 'hurt';
     const next: Hud = {
       level: world.level.def.name,
       character: player.character,
+      difficulty: player.difficulty,
       health: Math.ceil(player.health),
+      maxHealth: maxHealth(player),
+      rank,
+      xp: {
+        into: player.xp - xpFor(rank),
+        span: rank < MAX_LEVEL ? xpFor(rank + 1) - xpFor(rank) : 0
+      },
+      points: player.points,
+      stats: { ...player.stats },
+      scrap: player.scrap,
+      tiers: { ...player.tiers },
+      fitted: { ...player.fitted },
+      loot: [...player.loot],
+      tracker: world.tracker.blips.map((blip) => ({
+        x: Math.round(blip.x * 50) / 50,
+        y: Math.round(blip.y * 50) / 50
+      })),
+      hitFrom: !hurt
+        ? null
+        : player.struck === null
+          ? 'all'
+          : sideOf(player.struck),
       armor: player.armor && {
         id: player.armor.id,
         durability: Math.ceil(player.armor.durability),
-        max: ARMOR[player.armor.id].durability
+        max: player.armor.max
       },
       weapon: player.weapon,
       weapons: [...player.weapons],
@@ -340,11 +412,11 @@ export class Session {
           ? {
               name: boss.def.name,
               health: Math.max(0, Math.ceil(boss.health)),
-              max: boss.def.health
+              max: boss.max
             }
           : null,
       firing: player.arm.value === 'firing',
-      hurt: player.body.value === 'hurt',
+      hurt,
       stim: player.body.context.stim > 0,
       crouched: player.stance.value === 'crouching',
       atTerminal: nearTerminal(world)
@@ -403,6 +475,31 @@ export class Session {
     this.pack(dropItem(index));
   }
 
+  spendPoint(stat: StatId) {
+    this.pack(spendPoint(stat));
+  }
+
+  upgradeWeapon(weapon: WeaponId) {
+    this.pack(upgradeWeapon(weapon));
+  }
+
+  repairArmor() {
+    this.pack(repairArmor());
+  }
+
+  fitLoot(index: number) {
+    this.pack(fitLoot(index));
+  }
+
+  scrapLoot(index: number) {
+    this.pack(scrapLoot(index));
+  }
+
+  // What the level report shows.
+  tally() {
+    return this.world && tally(this.world);
+  }
+
   // A pack action the game refuses tells the player why.
   private pack(action: Effect.Effect<void, PackError, Game | Host>) {
     const world = this.world;
@@ -430,7 +527,15 @@ export class Session {
         depth: world.level.depth,
         walls: world.level.walls,
         seen: world.seen,
-        doors: [...world.doors.keys()],
+        doors: [...world.doors.values()]
+          .filter(
+            (door) => !(door.spawn.secret && door.state.value === 'locked')
+          )
+          .map((door) => door.spawn.id),
+        keys:
+          world.player.character === 'bishop'
+            ? world.pickups.filter((pickup) => pickup.kind.startsWith('key-'))
+            : [],
         player: {
           x: world.player.x,
           z: world.player.z,

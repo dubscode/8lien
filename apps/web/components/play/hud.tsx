@@ -1,13 +1,13 @@
 'use client';
 
 import {
-  ARMOR,
   Bindings,
   CAST,
+  Hud as HudView,
   ITEM_NAMES,
   Session,
   WEAPONS,
-  WeaponId,
+  WEAPON_IDS,
   interfaceArt,
   keyName,
   keyNames
@@ -59,9 +59,55 @@ function Meter({
   );
 }
 
-const WEAPON_SLOTS = (Object.keys(WEAPONS) as WeaponId[]).sort(
-  (a, b) => WEAPONS[a].slot - WEAPONS[b].slot
-);
+// The motion tracker: the player in the middle looking up the dial, moving aliens as dots.
+function Tracker({ blips }: { blips: HudView['tracker'] }) {
+  return (
+    <svg
+      viewBox='-1.05 -1.05 2.1 2.1'
+      role='img'
+      aria-label={
+        blips.length === 0
+          ? 'Motion tracker: nothing moving'
+          : `Motion tracker: ${blips.length} moving`
+      }
+      className='absolute top-44 left-3 size-20 sm:top-auto sm:bottom-32 sm:size-24'
+    >
+      <circle
+        r='1'
+        className='fill-black/70 stroke-teal-300/70'
+        strokeWidth='0.04'
+      />
+      <circle
+        r='0.5'
+        className='fill-none stroke-teal-300/30'
+        strokeWidth='0.02'
+      />
+      <path
+        d='M0 0L-0.7 -0.7M0 0L0.7 -0.7'
+        className='stroke-teal-300/30'
+        strokeWidth='0.02'
+      />
+      {blips.map((blip, index) => (
+        <circle
+          key={index}
+          cx={blip.x}
+          cy={-blip.y}
+          r='0.08'
+          className='fill-teal-200'
+        />
+      ))}
+      <circle r='0.05' className='fill-white' />
+    </svg>
+  );
+}
+
+// Where a hit came from: a red glow on that edge of the view, or on every edge for a hit with no direction.
+const HIT_EDGES = {
+  front: 'bg-linear-to-b inset-x-0 top-0 h-1/4',
+  back: 'bg-linear-to-t inset-x-0 bottom-0 h-1/4',
+  left: 'bg-linear-to-r inset-y-0 left-0 w-1/5',
+  right: 'bg-linear-to-l inset-y-0 right-0 w-1/5'
+};
 
 const QUICK = ['medkit', 'stim'] as const;
 
@@ -85,23 +131,23 @@ export function Hud({
   if (!hud) return null;
   const art = gameArt();
   const keys = hud.pack.filter((item) => item.startsWith('key-'));
+  // The Alien has its claws and nothing else; everyone else has every slot but the claws.
+  const slots = WEAPON_IDS.filter(
+    (weapon) => (weapon === 'claws') === (hud.character === 'alien')
+  );
 
   return (
     <div className='font-pixel pointer-events-none absolute inset-0 text-white'>
-      {hud.hurt && (
+      {hud.hitFrom === 'all' && (
         <div className='absolute inset-0 shadow-[inset_0_0_120px_40px_rgba(216,65,60,0.55)]' />
+      )}
+      {hud.hitFrom && hud.hitFrom !== 'all' && (
+        <div
+          className={`absolute from-red-600/70 to-transparent ${HIT_EDGES[hud.hitFrom]}`}
+        />
       )}
 
       <div className='absolute top-1/2 left-1/2 size-1 -translate-x-1/2 -translate-y-1/2 bg-white/80' />
-
-      <Image
-        src={art.views[hud.weapon][hud.firing ? 1 : 0]}
-        alt=''
-        width={288}
-        height={288}
-        unoptimized
-        className='pixel-art absolute bottom-0 left-1/2 h-[42vh] w-auto -translate-x-1/2'
-      />
 
       <div className='absolute top-3 left-3 flex items-center gap-2 text-[9px] text-white/80'>
         <Image
@@ -124,7 +170,7 @@ export function Hud({
       </p>
 
       {hud.boss && (
-        <div className='absolute top-32 left-1/2 w-[min(80vw,28rem)] -translate-x-1/2 text-center sm:top-8'>
+        <div className='absolute top-32 left-1/2 w-[min(80vw,28rem)] -translate-x-1/2 text-center lg:top-8'>
           <p className='mb-1 text-[10px] text-amber-300'>{hud.boss.name}</p>
           <div
             className='h-3 border-2 border-amber-300/70 bg-black'
@@ -147,49 +193,68 @@ export function Hud({
         aria-live='polite'
       >
         {hud.message || notice}
-        {!hud.message && !notice && hud.atTerminal && 'Press E to save'}
+        {!hud.message &&
+          !notice &&
+          hud.atTerminal &&
+          `${keyNames(bindings, 'use')}: save and open the workbench`}
       </p>
 
+      <Tracker blips={hud.tracker} />
+
       <div className='absolute bottom-3 left-3 flex flex-col gap-1.5 bg-black/60 p-2'>
-        {(keys.length > 0 || hud.stim || hud.crouched) && (
-          <div className='flex items-center gap-2 text-[9px]'>
-            {keys.map((key) => (
-              <Image
-                key={key}
-                src={art.items[key]}
-                alt={ITEM_NAMES[key]}
-                width={64}
-                height={64}
-                unoptimized
-                className='pixel-art size-6'
-              />
-            ))}
-            {hud.stim && <span className='text-lime-300'>Stim</span>}
-            {hud.crouched && <span className='text-sky-300'>Crouched</span>}
-          </div>
-        )}
+        <div className='flex items-center gap-2 text-[9px]'>
+          <span className='text-amber-300'>Scrap {hud.scrap}</span>
+          {hud.points > 0 && (
+            <span className='text-teal-300'>
+              {hud.points} to spend
+              <span className='pointer-coarse:hidden'>
+                {' '}
+                ({keyNames(bindings, 'pack')})
+              </span>
+            </span>
+          )}
+          {keys.map((key) => (
+            <Image
+              key={key}
+              src={art.items[key]}
+              alt={ITEM_NAMES[key]}
+              width={64}
+              height={64}
+              unoptimized
+              className='pixel-art size-6'
+            />
+          ))}
+          {hud.stim && <span className='text-lime-300'>Stim</span>}
+          {hud.crouched && <span className='text-sky-300'>Crouched</span>}
+        </div>
         <Meter
           label='Health'
           value={hud.health}
-          max={100}
+          max={hud.maxHealth}
           tone={hud.health > 30 ? 'bg-green-500' : 'bg-red-500'}
         />
         {hud.armor && (
           <Meter
             label='Armor'
             value={hud.armor.durability}
-            max={ARMOR[hud.armor.id].durability}
+            max={hud.armor.max}
             tone='bg-sky-400'
           />
         )}
+        <Meter
+          label={`Level ${hud.rank}`}
+          value={hud.xp.span ? hud.xp.into : 0}
+          max={hud.xp.span || 1}
+          tone='bg-teal-400'
+        />
       </div>
 
       <div
         role='group'
         aria-label='Weapons'
-        className='absolute top-16 left-1/2 flex -translate-x-1/2 gap-1 sm:top-auto sm:bottom-3'
+        className='absolute top-16 left-1/2 flex -translate-x-1/2 gap-1 lg:top-auto lg:bottom-3'
       >
-        {WEAPON_SLOTS.map((weapon) => {
+        {slots.map((weapon) => {
           const { ammo, name, slot } = WEAPONS[weapon];
           const owned = hud.weapons.includes(weapon);
           const held = weapon === hud.weapon;

@@ -8,17 +8,33 @@ import {
   AmmoId,
   CAST,
   CharacterId,
+  DIFFICULTIES,
+  DIFFICULTY_IDS,
+  Hud,
   ITEM_HELP,
   ITEM_NAMES,
   LEVELS,
+  LOOT_SLOTS,
+  Loot,
   PACK_SLOTS,
+  RARITIES,
+  STATS,
+  STAT_IDS,
+  STAT_MAX,
   Session,
+  TIER_COSTS,
+  TRAITS,
+  Tally,
   WEAPONS,
+  WeaponId,
   actionFor,
+  bonusText,
   flowMachine,
   keyNames,
   keysMachine,
-  slotOf
+  lootName,
+  slotOf,
+  tierName
 } from '@8lien/game';
 import { KeyboardEvent, ReactNode, useEffect, useRef } from 'react';
 import { gameArt, useHud } from './hud';
@@ -103,6 +119,35 @@ function time(seconds: number) {
   return `${minutes}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
 }
 
+// Flickering lamps and muzzle flashes, for players whom flashing light can harm.
+function Lights({
+  keyState,
+  sendKeys
+}: {
+  keyState: KeyState;
+  sendKeys: SendKeys;
+}) {
+  const { flicker } = keyState.context;
+  return (
+    <button
+      type='button'
+      role='switch'
+      aria-checked={flicker}
+      className={`${buttonClass} flex items-center justify-between gap-3`}
+      onClick={() => sendKeys({ type: 'FLICKER' })}
+    >
+      <span className='flex flex-col gap-1'>
+        Flickering lights
+        <span className={noteClass}>
+          Faulty lamps, alarm pulses and muzzle flashes. Turn off if flashing
+          light is a risk for you.
+        </span>
+      </span>
+      <span className='text-teal-300'>{flicker ? 'On' : 'Off'}</span>
+    </button>
+  );
+}
+
 // The player's keys. Choosing one waits for the next key press and gives the action that key.
 function Keys({
   keyState,
@@ -121,7 +166,7 @@ function Keys({
       <p aria-live='polite' className='text-[9px] leading-5 text-white/80'>
         {waiting
           ? `Press the new key for ${ACTIONS[waiting]}. Esc keeps the old one.`
-          : 'Choose a control to give it another key. Esc pauses, 1 to 5 pick a weapon, the mouse turns and fires.'}
+          : 'Choose a control to give it another key. Esc pauses, 1 to 6 pick a weapon, the mouse turns and fires.'}
       </p>
       <div className='grid gap-2 sm:grid-cols-2'>
         {ACTION_IDS.map((action) => (
@@ -146,6 +191,200 @@ function Keys({
         Reset the keys
       </button>
     </section>
+  );
+}
+
+const headClass = 'text-[10px] text-white/70';
+const noteClass = 'text-[9px] leading-4 text-white/60';
+const chosenClass = 'border-teal-300 bg-teal-300/15';
+
+const tierOf = (hud: Hud, weapon: WeaponId) => hud.tiers[weapon] ?? 0;
+
+// The level, the scrap and the three stats a level-up point can go to.
+function Sheet({ hud, session }: { hud: Hud; session: Session }) {
+  return (
+    <section aria-label='Character' className='flex flex-col gap-2'>
+      <h3 className={headClass}>
+        {CAST[hud.character]}, level {hud.rank}
+      </h3>
+      <Copy>
+        {TRAITS[hud.character]}{' '}
+        {hud.xp.span
+          ? `${hud.xp.into} of ${hud.xp.span} experience to the next level.`
+          : 'No level is left to reach.'}{' '}
+        Scrap: {hud.scrap}. {DIFFICULTIES[hud.difficulty].name}.
+      </Copy>
+      <p aria-live='polite' className='text-[9px] leading-5 text-teal-300'>
+        {hud.points > 0
+          ? `Points to spend: ${hud.points}`
+          : 'Each new level gives one point to spend here.'}
+      </p>
+      <div className='grid gap-2 sm:grid-cols-3'>
+        {STAT_IDS.map((stat) => (
+          <button
+            key={stat}
+            type='button'
+            aria-label={`${STATS[stat].name}, ${hud.stats[stat]} of ${STAT_MAX}. ${STATS[stat].help}`}
+            onClick={() => session.spendPoint(stat)}
+            className={`${buttonClass} flex flex-col gap-1`}
+          >
+            <span>
+              {STATS[stat].name} {hud.stats[stat]}/{STAT_MAX}
+            </span>
+            <span className={noteClass}>{STATS[stat].help}</span>
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+const inUse = (hud: Hud, loot: Loot) =>
+  loot.kind in ARMOR
+    ? hud.armor
+      ? `Replaces the ${ARMOR[hud.armor.id].name} you wear.`
+      : 'You wear no armor.'
+    : hud.fitted[loot.kind]
+      ? `In use: ${bonusText(hud.fitted[loot.kind].bonus)}.`
+      : hud.weapons.includes(loot.kind as WeaponId)
+        ? 'In use: the plain one.'
+        : 'You do not carry this weapon yet.';
+
+// Found weapons and armor: fit one to use it, or break it down for scrap.
+function Finds({ hud, session }: { hud: Hud; session: Session }) {
+  const art = gameArt();
+  return (
+    <section aria-label='Loot' className='flex flex-col gap-2'>
+      <h3 className={headClass}>
+        Loot {hud.loot.length} of {LOOT_SLOTS}
+      </h3>
+      {hud.loot.length === 0 && (
+        <Copy>Nothing found yet. Aliens and crates drop it.</Copy>
+      )}
+      <ul className='flex flex-col gap-2'>
+        {hud.loot.map((loot, index) => (
+          <li
+            key={index}
+            className='flex flex-wrap items-center gap-3 border-2 border-white/20 p-2'
+          >
+            <Image
+              src={art.items[loot.kind]}
+              alt=''
+              width={64}
+              height={64}
+              unoptimized
+              className='pixel-art size-8'
+            />
+            <span className='flex min-w-40 flex-1 flex-col gap-1 text-xs'>
+              <span style={{ color: RARITIES[loot.rarity].color }}>
+                {lootName(loot)}
+              </span>
+              <span className={noteClass}>
+                {bonusText(loot.bonus)}. {inUse(hud, loot)}
+              </span>
+            </span>
+            <span className='flex gap-2'>
+              <button
+                type='button'
+                className={buttonClass}
+                onClick={() => session.fitLoot(index)}
+              >
+                {loot.kind in ARMOR ? 'Wear' : 'Fit'}
+              </button>
+              <button
+                type='button'
+                className={buttonClass}
+                onClick={() => session.scrapLoot(index)}
+              >
+                Scrap +{RARITIES[loot.rarity].scrap}
+              </button>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+// The workbench of a save terminal: scrap buys weapon tiers and mends armor.
+function Bench({ session, send }: { session: Session; send: Send }) {
+  const hud = useHud(session);
+  if (!hud) return null;
+  const mend = hud.armor
+    ? Math.ceil((hud.armor.max - hud.armor.durability) / 2)
+    : 0;
+  return (
+    <Panel title='Workbench' wide>
+      <Copy>The game is saved. Scrap: {hud.scrap}.</Copy>
+      <div className='grid gap-2 sm:grid-cols-2'>
+        {hud.weapons.map((weapon) => {
+          const tier = tierOf(hud, weapon);
+          const done = tier >= TIER_COSTS.length;
+          return (
+            <button
+              key={weapon}
+              type='button'
+              onClick={() => session.upgradeWeapon(weapon)}
+              className={`${buttonClass} flex flex-col gap-1`}
+            >
+              <span>
+                {WEAPONS[weapon].name}, tier {tier} of {TIER_COSTS.length}
+              </span>
+              <span className={noteClass}>
+                {done
+                  ? 'Nothing more to fit.'
+                  : `${tierName(weapon, tier)}: ${TIER_COSTS[tier]} scrap`}
+              </span>
+            </button>
+          );
+        })}
+        {hud.armor && (
+          <button
+            type='button'
+            onClick={() => session.repairArmor()}
+            className={`${buttonClass} flex flex-col gap-1`}
+          >
+            <span>
+              {ARMOR[hud.armor.id].name}: {hud.armor.durability} of{' '}
+              {hud.armor.max}
+            </span>
+            <span className={noteClass}>
+              {mend > 0 ? `Mend it: ${mend} scrap` : 'Needs no repair.'}
+            </span>
+          </button>
+        )}
+      </div>
+      <p
+        aria-live='polite'
+        className='min-h-5 text-[9px] leading-5 text-teal-300'
+      >
+        {hud.message}
+      </p>
+      <button
+        type='button'
+        className={buttonClass}
+        onClick={() => send({ type: 'RESUME' })}
+      >
+        Back to the game
+      </button>
+    </Panel>
+  );
+}
+
+function Report({ tally }: { tally: Tally }) {
+  return (
+    <ul className='flex flex-col gap-1 text-[10px] leading-5 text-white/80 sm:text-xs sm:leading-6'>
+      <li>
+        Aliens killed: {tally.killed} of {tally.aliens}
+      </li>
+      <li>
+        Hidden rooms: {tally.secrets} of {tally.hidden}
+      </li>
+      <li>Time so far: {time(tally.seconds)}</li>
+      <li>
+        Level {tally.level}, {tally.xp} experience
+      </li>
+    </ul>
   );
 }
 
@@ -178,21 +417,23 @@ function Pack({
   return (
     <Panel title='Pack' wide onKey={onKey}>
       <p className='border-2 border-white/20 p-2 text-[9px] leading-5 text-white/80 pointer-coarse:hidden'>
-        Arrow keys move. Enter chooses. 1 to 5 take a weapon in hand.{' '}
+        Arrow keys move. Enter chooses. 1 to 6 take a weapon in hand.{' '}
         {keyNames(keys, 'pack')} or Esc goes back. Your keys are at the bottom.
       </p>
+      <Sheet hud={hud} session={session} />
+
       <section aria-label='Weapons' className='flex flex-col gap-2'>
-        <h3 className='text-[10px] text-white/70'>Weapons</h3>
+        <h3 className={headClass}>Weapons</h3>
         <div className='grid gap-2 sm:grid-cols-2'>
           {hud.weapons.map((weapon) => {
-            const ammo = WEAPONS[weapon].ammo;
+            const fitted = hud.fitted[weapon];
             return (
               <button
                 key={weapon}
                 type='button'
                 aria-pressed={weapon === hud.weapon}
                 onClick={() => session.pickWeapon(weapon)}
-                className={`${buttonClass} flex items-center gap-3 ${weapon === hud.weapon ? 'border-teal-300 bg-teal-300/15' : ''}`}
+                className={`${buttonClass} flex items-center gap-3 ${weapon === hud.weapon ? chosenClass : ''}`}
               >
                 <Image
                   src={art.items[weapon]}
@@ -206,10 +447,19 @@ function Pack({
                   <span>
                     {WEAPONS[weapon].slot}. {WEAPONS[weapon].name}
                   </span>
-                  <span className='text-[9px] text-white/60'>
+                  <span className={noteClass}>
                     {ITEM_HELP[weapon]}
-                    {weapon === hud.weapon ? ' In hand.' : ''}
+                    {weapon === hud.weapon ? ' In hand.' : ''} Tier{' '}
+                    {tierOf(hud, weapon)}.
                   </span>
+                  {fitted && (
+                    <span
+                      className='text-[9px] leading-4'
+                      style={{ color: RARITIES[fitted.rarity].color }}
+                    >
+                      {RARITIES[fitted.rarity].name}: {bonusText(fitted.bonus)}
+                    </span>
+                  )}
                 </span>
               </button>
             );
@@ -284,6 +534,9 @@ function Pack({
         {hud.message && <Copy>{hud.message}</Copy>}
       </section>
 
+      <Finds hud={hud} session={session} />
+
+      <Lights keyState={keyState} sendKeys={sendKeys} />
       <Keys keyState={keyState} sendKeys={sendKeys} />
 
       <button
@@ -331,6 +584,16 @@ function MapScreen({ session, send }: { session: Session; send: Send }) {
       );
     }
 
+    context.fillStyle = '#f06adf';
+    for (const key of map.keys) {
+      context.fillRect(
+        Math.floor(key.x) * size + 3,
+        Math.floor(key.z) * size + 3,
+        size - 6,
+        size - 6
+      );
+    }
+
     const { x, z, yaw } = map.player;
     context.fillStyle = '#ffffff';
     context.beginPath();
@@ -353,9 +616,12 @@ function MapScreen({ session, send }: { session: Session; send: Send }) {
         ref={draw}
         className='pixel-art w-full border-2 border-white/20'
         role='img'
-        aria-label='The parts of this level you have seen. You are the white dot, doors are amber, the lift is green.'
+        aria-label='The parts of this level you have seen. You are the white dot, doors are amber, the lift is green, keycards are pink.'
       />
-      <Copy>White is you. Amber is a door. Green is the lift.</Copy>
+      <Copy>
+        White is you. Amber is a door. Green is the lift.
+        {session.map()?.keys.length ? ' Pink is a keycard.' : ''}
+      </Copy>
       <button
         type='button'
         className={buttonClass}
@@ -406,7 +672,7 @@ export function Screens({
 
   if (state.matches({ screen: 'title' })) {
     return (
-      <Panel title='8lien'>
+      <Panel title='8lien' wide>
         <Copy>
           Welcome back, {playerName}. The station is quiet. It should not be.
         </Copy>
@@ -415,17 +681,36 @@ export function Screens({
           action(`Continue: ${LEVELS[context.saved.level].name}`, {
             type: 'CONTINUE'
           })}
+        <Lights keyState={keyState} sendKeys={sendKeys} />
+        <Copy>How hard a new game is:</Copy>
+        <div
+          role='group'
+          aria-label='Difficulty'
+          className='grid grid-cols-3 gap-2'
+        >
+          {DIFFICULTY_IDS.map((difficulty) => (
+            <button
+              key={difficulty}
+              type='button'
+              aria-pressed={difficulty === context.difficulty}
+              className={`${buttonClass} text-center ${difficulty === context.difficulty ? chosenClass : ''}`}
+              onClick={() => send({ type: 'DIFFICULTY', difficulty })}
+            >
+              {DIFFICULTIES[difficulty].name}
+            </button>
+          ))}
+        </div>
         <Copy>
           {context.saved
             ? 'Start a new game as (this replaces your save):'
             : 'Start a new game as:'}
         </Copy>
-        <div className='grid grid-cols-2 gap-2 sm:grid-cols-4'>
+        <div className='grid grid-cols-2 gap-2'>
           {CHARACTERS.map((character) => (
             <button
               key={character}
               type='button'
-              className={`${buttonClass} flex flex-col items-center gap-2 text-center`}
+              className={`${buttonClass} flex items-center gap-3`}
               onClick={() => send({ type: 'NEW', character })}
             >
               <Image
@@ -433,9 +718,12 @@ export function Screens({
                 alt=''
                 width={64}
                 height={64}
-                className='pixel-art size-16'
+                className='pixel-art size-12 shrink-0'
               />
-              {CAST[character]}
+              <span className='flex flex-col gap-1'>
+                {CAST[character]}
+                <span className={noteClass}>{TRAITS[character]}</span>
+              </span>
             </button>
           ))}
         </div>
@@ -457,7 +745,7 @@ export function Screens({
     return (
       <Panel title='Paused'>
         <Copy>
-          Turn with the mouse and click to fire. 1 to 5 or the mouse wheel pick
+          Turn with the mouse and click to fire. 1 to 6 or the mouse wheel pick
           a weapon. Jump: {keyNames(keys, 'jump')}. Crouch: hold{' '}
           {keyNames(keys, 'crouch')}. Jump onto crates and low ledges. Every
           other key is listed in the pack ({keyNames(keys, 'pack')}), and you
@@ -478,6 +766,10 @@ export function Screens({
         sendKeys={sendKeys}
       />
     );
+  }
+
+  if (session && state.matches({ screen: { playing: 'bench' } })) {
+    return <Bench session={session} send={send} />;
   }
 
   if (session && state.matches({ screen: { playing: 'map' } })) {
@@ -502,9 +794,7 @@ export function Screens({
   if (state.matches({ screen: 'complete' })) {
     return (
       <Panel title={`${level.name} cleared`}>
-        <Copy>
-          Aliens killed so far: {context.kills}. Time: {time(context.seconds)}.
-        </Copy>
+        {context.tally && <Report tally={context.tally} />}
         {action('Ride the lift down', { type: 'NEXT' })}
       </Panel>
     );
@@ -517,6 +807,7 @@ export function Screens({
           You have successfully blasted the alien through the airlock! You
           killed {context.kills} of them in {time(context.seconds)}.
         </Copy>
+        {context.tally && <Report tally={context.tally} />}
         {action('Back to the title', { type: 'QUIT' })}
         {leave}
       </Panel>

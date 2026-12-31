@@ -81,7 +81,7 @@ export function TouchControls({
         </button>
       </div>
 
-      <div className='absolute bottom-24 left-4'>
+      <div className='absolute bottom-32 left-4'>
         <Pad
           label='Move'
           onMove={(x, y) => session.steer({ strafe: x, forward: -y })}
@@ -90,7 +90,7 @@ export function TouchControls({
         </Pad>
       </div>
 
-      <div className='absolute right-4 bottom-24 flex items-end gap-3'>
+      <div className='absolute right-4 bottom-32 flex items-end gap-3'>
         <div className='flex flex-col gap-3'>
           {hud?.atTerminal && (
             <button
@@ -98,7 +98,7 @@ export function TouchControls({
               className={buttonClass}
               onClick={() => session.pressUse()}
             >
-              Save
+              Bench
             </button>
           )}
           <button

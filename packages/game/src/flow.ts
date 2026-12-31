@@ -1,10 +1,10 @@
 import { assign, fromPromise, setup } from 'xstate';
 
-import { CharacterId } from './content';
+import { CharacterId, DifficultyId } from './content';
 import { PlayerSave, SaveGame } from './save';
 import { LEVELS } from './levels';
 import type { Session } from './session';
-import { newPlayer } from './world';
+import { Tally, newPlayer } from './world';
 
 interface FlowContext {
   // The running game view, once its canvas is on the page.
@@ -17,11 +17,15 @@ interface FlowContext {
   notice: string;
   kills: number;
   seconds: number;
+  difficulty: DifficultyId;
+  // The report of the level just left.
+  tally: Tally | null;
 }
 
 type FlowEvent =
   | { type: 'MOUNT'; session: Session }
   | { type: 'UNMOUNT' }
+  | { type: 'DIFFICULTY'; difficulty: DifficultyId }
   | { type: 'NEW'; character: CharacterId }
   | { type: 'CONTINUE' }
   | { type: 'BEGIN' }
@@ -29,8 +33,9 @@ type FlowEvent =
   | { type: 'RESUME' }
   | { type: 'PACK' }
   | { type: 'MAP' }
+  | { type: 'BENCH' }
   | { type: 'DIED' }
-  | { type: 'EXIT'; save: SaveGame }
+  | { type: 'EXIT'; save: SaveGame; tally: Tally }
   | { type: 'NEXT' }
   | { type: 'QUIT' }
   | { type: 'SAVE'; save: SaveGame; quiet?: boolean };
@@ -58,7 +63,9 @@ export const flowMachine = setup({
     restore: null,
     notice: '',
     kills: 0,
-    seconds: 0
+    seconds: 0,
+    difficulty: 'normal',
+    tally: null
   },
   on: {
     MOUNT: { actions: assign({ session: ({ event }) => event.session }) },
@@ -83,11 +90,14 @@ export const flowMachine = setup({
         },
         title: {
           on: {
+            DIFFICULTY: {
+              actions: assign({ difficulty: ({ event }) => event.difficulty })
+            },
             NEW: {
               target: 'briefing',
-              actions: assign(({ event }) => ({
+              actions: assign(({ context, event }) => ({
                 level: 0,
-                carried: newPlayer(event.character),
+                carried: newPlayer(event.character, context.difficulty),
                 restore: null,
                 notice: ''
               }))
@@ -107,7 +117,10 @@ export const flowMachine = setup({
         playing: {
           initial: 'active',
           states: {
-            active: { on: { PAUSE: 'paused', PACK: 'pack', MAP: 'map' } },
+            active: {
+              on: { PAUSE: 'paused', PACK: 'pack', MAP: 'map', BENCH: 'bench' }
+            },
+            bench: { on: { RESUME: 'active', PAUSE: 'active' } },
             paused: { on: { RESUME: 'active', PAUSE: 'active' } },
             pack: { on: { RESUME: 'active', PACK: 'active', PAUSE: 'active' } },
             map: { on: { RESUME: 'active', MAP: 'active', PAUSE: 'active' } }
@@ -121,7 +134,8 @@ export const flowMachine = setup({
                 target: 'ending',
                 actions: assign(({ event }) => ({
                   kills: event.save.kills,
-                  seconds: event.save.seconds
+                  seconds: event.save.seconds,
+                  tally: event.tally
                 }))
               },
               {
@@ -129,7 +143,8 @@ export const flowMachine = setup({
                 actions: assign(({ event }) => ({
                   carried: event.save.player,
                   kills: event.save.kills,
-                  seconds: event.save.seconds
+                  seconds: event.save.seconds,
+                  tally: event.tally
                 }))
               }
             ]

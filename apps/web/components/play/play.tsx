@@ -23,15 +23,20 @@ export function Play({ playerName }: { playerName: string }) {
   const [state, send] = useMachine(accountFlow);
   const { session } = state.context;
   const [keyState, sendKeys] = useMachine(keysMachine);
-  const { keys } = keyState.context;
+  const { keys, flicker } = keyState.context;
 
   const mount = useCallback(
     (canvas: HTMLCanvasElement) => {
       const created = new Session(canvas, enemySprites, (event) => {
         const save = created.save();
+        const tally = created.tally();
         if (event.type === 'died') send({ type: 'DIED' });
-        else if (save) {
-          send({ type: event.type === 'exit' ? 'EXIT' : 'SAVE', save });
+        else if (!save || !tally) return;
+        else if (event.type === 'exit') send({ type: 'EXIT', save, tally });
+        else {
+          // A terminal saves the game and opens its workbench.
+          send({ type: 'SAVE', save });
+          send({ type: 'BENCH' });
         }
       });
       send({ type: 'MOUNT', session: created });
@@ -45,6 +50,7 @@ export function Play({ playerName }: { playerName: string }) {
 
   const playing = state.matches({ screen: 'playing' });
   const active = state.matches({ screen: { playing: 'active' } });
+  const bench = state.matches({ screen: { playing: 'bench' } });
   const { level, carried, restore } = state.context;
 
   // Entering the playing screen starts its level; a level that was not restored is saved at once.
@@ -62,6 +68,18 @@ export function Play({ playerName }: { playerName: string }) {
   useEffect(() => {
     session?.setKeys(keys);
   }, [session, keys]);
+  useEffect(() => {
+    session?.setFlicker(flicker);
+  }, [session, flicker]);
+
+  // What was bought at the workbench is saved when the player leaves it.
+  useEffect(() => {
+    if (!session || !bench) return;
+    return () => {
+      const save = session.save();
+      if (save) send({ type: 'SAVE', save, quiet: true });
+    };
+  }, [session, bench, send]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {

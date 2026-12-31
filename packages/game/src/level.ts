@@ -39,6 +39,8 @@ export interface DoorSpawn {
   x: number;
   z: number;
   key: KeyId | null;
+  // A secret door looks like wall until the player tries it.
+  secret: boolean;
 }
 
 export interface Level {
@@ -54,7 +56,7 @@ export interface Level {
   pickups: Spawn<ItemId>[];
   doors: DoorSpawn[];
   terminals: { x: number; z: number }[];
-  lights: { x: number; z: number }[];
+  lights: { x: number; z: number; alarm: boolean }[];
   crates: { x: number; z: number }[];
 }
 
@@ -70,7 +72,8 @@ const ENEMY_GLYPHS: Record<string, EnemyId> = {
   p: 'chestburster',
   h: 'android',
   W: 'alpha',
-  S: 'queen'
+  S: 'queen',
+  o: 'egg'
 };
 
 const PICKUP_GLYPHS: Record<string, ItemId> = {
@@ -79,6 +82,7 @@ const PICKUP_GLYPHS: Record<string, ItemId> = {
   a: 'ammo-rivets',
   e: 'ammo-shells',
   u: 'ammo-cells',
+  f: 'ammo-fuel',
   v: 'vest',
   H: 'hardsuit',
   r: 'key-red',
@@ -87,14 +91,16 @@ const PICKUP_GLYPHS: Record<string, ItemId> = {
   '2': 'pistol',
   '3': 'scatter',
   '4': 'repeater',
-  '5': 'lance'
+  '5': 'lance',
+  '6': 'flamer'
 };
 
 const DOOR_GLYPHS: Record<string, KeyId | null> = {
   D: null,
   R: 'red',
   G: 'green',
-  B: 'blue'
+  B: 'blue',
+  '?': null
 };
 
 export function parseLevel(def: LevelDef): Level {
@@ -128,14 +134,20 @@ export function parseLevel(def: LevelDef): Level {
       else if (glyph === 'P') level.start = at;
       else if (glyph === 'X') level.exit = at;
       else if (glyph === 'T') level.terminals.push(at);
-      else if (glyph === 'L') level.lights.push(at);
-      else if (glyph === 'c') level.crates.push(at);
+      else if (glyph === 'L' || glyph === 'l') {
+        level.lights.push({ ...at, alarm: glyph === 'l' });
+      } else if (glyph === 'c') level.crates.push(at);
       else if (glyph in ENEMY_GLYPHS) {
         level.enemies.push({ id, ...at, kind: ENEMY_GLYPHS[glyph] });
       } else if (glyph in PICKUP_GLYPHS) {
         level.pickups.push({ id, ...at, kind: PICKUP_GLYPHS[glyph] });
       } else if (glyph in DOOR_GLYPHS) {
-        level.doors.push({ id, ...at, key: DOOR_GLYPHS[glyph] });
+        level.doors.push({
+          id,
+          ...at,
+          key: DOOR_GLYPHS[glyph],
+          secret: glyph === '?'
+        });
       } else if (glyph !== '.') {
         throw new Error(`${def.name}: unknown glyph "${glyph}" at ${x},${y}`);
       }

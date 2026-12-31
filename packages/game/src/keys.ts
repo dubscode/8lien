@@ -12,7 +12,7 @@ export const ACTIONS = {
   jump: 'Jump',
   crouch: 'Crouch',
   fire: 'Fire',
-  use: 'Use a terminal',
+  use: 'Use',
   next: 'Next weapon',
   medkit: 'Use a medkit',
   stim: 'Use a stim',
@@ -45,7 +45,7 @@ export const DEFAULT_KEYS: Bindings = {
 
 // The weapon slot that a number key picks, or 0 for any other key.
 export const slotOf = (code: string) =>
-  /^Digit[1-5]$/.test(code) ? Number(code.slice(5)) : 0;
+  /^Digit[1-6]$/.test(code) ? Number(code.slice(5)) : 0;
 
 // Keys with a fixed job: pause, choosing in a screen, moving focus and the weapon slots.
 const fixed = (code: string) =>
@@ -112,16 +112,41 @@ const storeKeys = (keys: Bindings) =>
     }
   });
 
+const FLICKER_STORE = '8lien.flicker';
+
+// Flickering and flashing lights: what this browser saved, else off for a player who asked their system for less motion.
+const loadFlicker = Effect.sync((): boolean => {
+  if (typeof localStorage === 'undefined') return true;
+  const saved = localStorage.getItem(FLICKER_STORE);
+  return saved
+    ? saved === 'on'
+    : !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+});
+
+const storeFlicker = (flicker: boolean) =>
+  Effect.sync(() => {
+    try {
+      localStorage.setItem(FLICKER_STORE, flicker ? 'on' : 'off');
+    } catch {
+      // A browser that refuses storage keeps the choice for this visit only.
+    }
+  });
+
 type KeysEvent =
+  | { type: 'FLICKER' }
   | { type: 'REBIND'; action: Action }
   | { type: 'KEY'; code: string }
   | { type: 'CANCEL' }
   | { type: 'RESET' };
 
-// The player's keys: at rest, or waiting for the key that an action moves to.
+// The player's keys and light setting: at rest, or waiting for the key that an action moves to.
 export const keysMachine = setup({
   types: {
-    context: {} as { keys: Bindings; action: Action | null },
+    context: {} as {
+      keys: Bindings;
+      action: Action | null;
+      flicker: boolean;
+    },
     events: {} as KeysEvent
   },
   actors: {
@@ -141,14 +166,19 @@ export const keysMachine = setup({
     })
   },
   actions: {
-    store: ({ context }) => Effect.runSync(storeKeys(context.keys))
+    store: ({ context }) => Effect.runSync(storeKeys(context.keys)),
+    storeFlicker: ({ context }) => Effect.runSync(storeFlicker(context.flicker))
   },
   guards: {
     fixed: ({ event }) => event.type === 'KEY' && fixed(event.code)
   }
 }).createMachine({
   id: 'keys',
-  context: () => ({ keys: Effect.runSync(loadKeys), action: null }),
+  context: () => ({
+    keys: Effect.runSync(loadKeys),
+    action: null,
+    flicker: Effect.runSync(loadFlicker)
+  }),
   initial: 'idle',
   states: {
     idle: {
@@ -159,6 +189,12 @@ export const keysMachine = setup({
         },
         RESET: {
           actions: [assign({ keys: DEFAULT_KEYS }), 'store']
+        },
+        FLICKER: {
+          actions: [
+            assign({ flicker: ({ context }) => !context.flicker }),
+            'storeFlicker'
+          ]
         }
       }
     },
