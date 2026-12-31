@@ -2,9 +2,9 @@
 
 import {
   ACTIONS,
+  ACTION_IDS,
   AMMO_NAMES,
   ARMOR,
-  Action,
   AmmoId,
   CAST,
   CharacterId,
@@ -17,7 +17,8 @@ import {
   actionFor,
   flowMachine,
   keyNames,
-  keysMachine
+  keysMachine,
+  slotOf
 } from '@8lien/game';
 import { KeyboardEvent, ReactNode, useEffect, useRef } from 'react';
 import { gameArt, useHud } from './hud';
@@ -123,7 +124,7 @@ function Keys({
           : 'Choose a control to give it another key. Esc pauses, 1 to 5 pick a weapon, the mouse turns and fires.'}
       </p>
       <div className='grid gap-2 sm:grid-cols-2'>
-        {(Object.keys(ACTIONS) as Action[]).map((action) => (
+        {ACTION_IDS.map((action) => (
           <button
             key={action}
             type='button'
@@ -166,8 +167,7 @@ function Pack({
   const carried = hud.pack.filter((item) => !item.startsWith('key-')).length;
 
   const onKey = (code: string) => {
-    const slot = /^Digit[1-5]$/.test(code) ? Number(code.slice(5)) : 0;
-    const weapon = hud.weapons.find((id) => WEAPONS[id].slot === slot);
+    const weapon = hud.weapons.find((id) => WEAPONS[id].slot === slotOf(code));
     if (weapon) session.pickWeapon(weapon);
     else {
       const action = actionFor(keys, code);

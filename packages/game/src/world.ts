@@ -249,6 +249,16 @@ export const createWorld = Effect.fn('createWorld')(function* (
   if (save)
     [...save.seen].forEach((flag, i) => (seen[i] = flag === '1' ? 1 : 0));
 
+  // A crate is low enough to jump onto. A terminal is not.
+  const blocks = new Map([
+    ...level.crates.map(
+      (crate) => [cell(level, crate.x, crate.z), CRATE] as const
+    ),
+    ...level.terminals.map(
+      (terminal) => [cell(level, terminal.x, terminal.z), CEILING] as const
+    )
+  ]);
+
   const world: World = {
     index,
     level,
@@ -258,7 +268,7 @@ export const createWorld = Effect.fn('createWorld')(function* (
       ammo: { ...from.ammo },
       armor: from.armor && { ...from.armor },
       pack: [...from.pack],
-      y: 0,
+      y: ground({ level, blocks }, from.x, from.z),
       body: newBody(),
       arm: newArm(),
       stance: newStance(),
@@ -281,15 +291,7 @@ export const createWorld = Effect.fn('createWorld')(function* (
         }
       ])
     ),
-    // A crate is low enough to jump onto. A terminal is not.
-    blocks: new Map([
-      ...level.crates.map(
-        (crate) => [cell(level, crate.x, crate.z), CRATE] as const
-      ),
-      ...level.terminals.map(
-        (terminal) => [cell(level, terminal.x, terminal.z), CEILING] as const
-      )
-    ]),
+    blocks,
     pickups: level.pickups.filter((spawn) => !taken.includes(spawn.id)),
     killed,
     taken,
@@ -304,7 +306,6 @@ export const createWorld = Effect.fn('createWorld')(function* (
     spawned: 0,
     outcome: newOutcome()
   };
-  world.player.y = ground(world, from.x, from.z);
   if (!save) {
     // Arrive facing the longest clear view, not a wall.
     const views = [0, 1, 2, 3].map((turn) => (turn * Math.PI) / 2);
@@ -408,9 +409,13 @@ const shut = (world: World, x: number, z: number) =>
   isWall(world.level, x, z) || doorShut(world, cell(world.level, x, z));
 
 // The height to stand at in a cell: its floor, or the top of what stands on it.
-function ground(world: World, x: number, z: number) {
-  const id = cell(world.level, x, z);
-  return world.level.floor[id] + (world.blocks.get(id) ?? 0);
+function ground(
+  { level, blocks }: Pick<World, 'level' | 'blocks'>,
+  x: number,
+  z: number
+) {
+  const id = cell(level, x, z);
+  return level.floor[id] + (blocks.get(id) ?? 0);
 }
 
 // Shots and sight stop at walls, shut doors, crates and terminals, but not at the crate the player stands on.
@@ -459,12 +464,17 @@ const move = (
     if (!blocked(world, body.x, body.z + dz, feet, radius)) body.z += dz;
 
     const under = footing(world, body.x, body.z, radius);
+    // In a jump the feet keep their height, so the ground that rose underfoot is handed back.
+    if (air > 0) {
+      const lift = under - body.y;
+      body.y = under;
+      return lift;
+    }
     body.y =
-      air > 0
-        ? under
-        : under > body.y
-          ? Math.min(under, body.y + 5 * dt)
-          : Math.max(under, body.y - 9 * dt);
+      under > body.y
+        ? Math.min(under, body.y + 5 * dt)
+        : Math.max(under, body.y - 9 * dt);
+    return 0;
   });
 
 // Distance along a ray to the first wall, crate or shut door, capped at `max`.
@@ -1017,37 +1027,30 @@ export const step = Effect.fnUntraced(function* (input: Input, dt: number) {
   player.body = nextBody(player.body, { type: 'TICK', dt });
   player.arm = nextArm(player.arm, { type: 'TICK', dt });
   player.yaw += input.turn;
-  const from = player.y;
-  const { air } = player.stance.context;
   const length = Math.hypot(input.forward, input.strafe);
-  if (length > 0) {
-    const speed =
-      (PLAYER_SPEED *
-        (player.body.context.stim > 0 ? 1.35 : 1) *
-        (player.stance.value === 'crouching' ? 0.5 : 1) *
-        dt) /
-      Math.max(1, length);
-    const sin = Math.sin(player.yaw);
-    const cos = Math.cos(player.yaw);
-    yield* move(
-      world,
-      player,
-      (sin * input.forward + cos * input.strafe) * speed,
-      (-cos * input.forward + sin * input.strafe) * speed,
-      PLAYER_RADIUS,
-      dt,
-      air
-    );
-    player.walked += length * speed;
-  } else {
-    yield* move(world, player, 0, 0, PLAYER_RADIUS, dt, air);
-  }
-  // In a jump the feet keep their height, so ground that rises underfoot shortens the fall.
+  const speed =
+    (PLAYER_SPEED *
+      (player.body.context.stim > 0 ? 1.35 : 1) *
+      (player.stance.value === 'crouching' ? 0.5 : 1) *
+      dt) /
+    Math.max(1, length);
+  const sin = Math.sin(player.yaw);
+  const cos = Math.cos(player.yaw);
+  const lift = yield* move(
+    world,
+    player,
+    (sin * input.forward + cos * input.strafe) * speed,
+    (-cos * input.forward + sin * input.strafe) * speed,
+    PLAYER_RADIUS,
+    dt,
+    player.stance.context.air
+  );
+  player.walked += length * speed;
   player.stance = nextStance(player.stance, {
     dt,
     jump: input.jump,
     crouch: input.crouch,
-    lift: air > 0 ? player.y - from : 0
+    lift
   });
 
   if (input.slot !== null) {
@@ -1149,5 +1152,3 @@ export const selectWeapon = Effect.fn('selectWeapon')(function* (
   const { player } = yield* Game;
   if (player.weapons.includes(weapon)) player.weapon = weapon;
 });
-
-export { EYE };

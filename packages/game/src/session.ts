@@ -28,7 +28,7 @@ import {
   toSave,
   useItem
 } from './world';
-import { Bindings, DEFAULT_KEYS, actionFor } from './keys';
+import { Action, Bindings, DEFAULT_KEYS, actionFor, slotOf } from './keys';
 import { PackItem, PlayerSave, SaveGame } from './save';
 
 import { Renderer } from './renderer';
@@ -74,6 +74,9 @@ const HELD = {
   jump: false,
   crouch: false
 };
+
+// The controls that act for as long as their key is down.
+const isHeld = (action: Action): action is keyof typeof HELD => action in HELD;
 
 const PACK_REFUSALS: Record<PackError['reason'], string> = {
   'empty-slot': 'Nothing there',
@@ -242,8 +245,8 @@ export class Session {
   private key(event: KeyboardEvent, down: boolean) {
     if (!this.running) return;
     const action = actionFor(this.keys, event.code);
-    if (action && action in this.held) {
-      this.held[action as keyof typeof HELD] = down;
+    if (action && isHeld(action)) {
+      this.held[action] = down;
       event.preventDefault();
     } else if (!down) {
       return;
@@ -253,8 +256,8 @@ export class Session {
       this.cycle = 1;
     } else if (action === 'medkit' || action === 'stim') {
       this.quickUse(action);
-    } else if (/^Digit[1-5]$/.test(event.code)) {
-      this.slot = Number(event.code.slice(5));
+    } else if (slotOf(event.code) > 0) {
+      this.slot = slotOf(event.code);
     }
   }
 

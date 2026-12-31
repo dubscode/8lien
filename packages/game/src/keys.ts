@@ -1,5 +1,5 @@
 import { assign, fromCallback, setup } from 'xstate';
-import { Effect } from 'effect';
+import { Effect, Option, Schema } from 'effect';
 
 // Every control the player can move to another key, with the name the pack shows for it.
 export const ACTIONS = {
@@ -21,7 +21,9 @@ export const ACTIONS = {
 };
 
 export type Action = keyof typeof ACTIONS;
-export type Bindings = Record<Action, string[]>;
+export type Bindings = Readonly<Record<Action, readonly string[]>>;
+
+export const ACTION_IDS = Object.keys(ACTIONS) as Action[];
 
 export const DEFAULT_KEYS: Bindings = {
   forward: ['KeyW', 'ArrowUp'],
@@ -41,8 +43,13 @@ export const DEFAULT_KEYS: Bindings = {
   map: ['KeyM']
 };
 
+// The weapon slot that a number key picks, or 0 for any other key.
+export const slotOf = (code: string) =>
+  /^Digit[1-5]$/.test(code) ? Number(code.slice(5)) : 0;
+
 // Keys with a fixed job: pause, choosing in a screen, moving focus and the weapon slots.
-const FIXED = /^(Escape|Enter|NumpadEnter|Tab|Digit[1-5])$/;
+const fixed = (code: string) =>
+  slotOf(code) > 0 || /^(Escape|Enter|NumpadEnter|Tab)$/.test(code);
 
 const NAMES: Record<string, string> = {
   ArrowUp: 'Up',
@@ -64,41 +71,36 @@ export const keyNames = (keys: Bindings, action: Action) =>
   keys[action].map(keyName).join(' or ') || 'No key';
 
 export const actionFor = (keys: Bindings, code: string) =>
-  (Object.keys(ACTIONS) as Action[]).find((action) =>
-    keys[action].includes(code)
-  );
+  ACTION_IDS.find((action) => keys[action].includes(code));
 
 // A key has one job: giving it to an action takes it from the action that had it.
-function bind(keys: Bindings, action: Action, code: string): Bindings {
-  const next = { ...keys };
-  for (const other of Object.keys(ACTIONS) as Action[]) {
-    next[other] = keys[other].filter((held) => held !== code);
-  }
-  next[action] = [code];
-  return next;
-}
+const bind = (keys: Bindings, action: Action, code: string): Bindings => ({
+  ...mapKeys((other) => keys[other].filter((held) => held !== code)),
+  [action]: [code]
+});
+
+const mapKeys = (pick: (action: Action) => readonly string[]) =>
+  Object.fromEntries(
+    ACTION_IDS.map((action) => [action, pick(action)])
+  ) as Bindings;
 
 const STORE = '8lien-keys';
 
+const decodeSaved = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown))
+);
+const decodeCodes = Schema.decodeUnknownOption(Schema.Array(Schema.String));
+
 // The keys this browser saved, on top of the defaults. A missing or broken save gives the defaults.
-export const loadKeys = Effect.sync((): Bindings => {
-  const keys = structuredClone(DEFAULT_KEYS);
-  if (typeof localStorage === 'undefined') return keys;
-  try {
-    const saved: unknown = JSON.parse(localStorage.getItem(STORE) ?? '{}');
-    for (const action of Object.keys(ACTIONS) as Action[]) {
-      const codes = (saved as Record<string, unknown>)?.[action];
-      if (
-        Array.isArray(codes) &&
-        codes.every((code) => typeof code === 'string')
-      ) {
-        keys[action] = codes;
-      }
-    }
-  } catch {
-    return structuredClone(DEFAULT_KEYS);
-  }
-  return keys;
+const loadKeys = Effect.sync((): Bindings => {
+  if (typeof localStorage === 'undefined') return DEFAULT_KEYS;
+  const saved = Option.getOrElse(
+    decodeSaved(localStorage.getItem(STORE) ?? '{}'),
+    (): Record<string, unknown> => ({})
+  );
+  return mapKeys((action) =>
+    Option.getOrElse(decodeCodes(saved[action]), () => DEFAULT_KEYS[action])
+  );
 });
 
 const storeKeys = (keys: Bindings) =>
@@ -142,7 +144,7 @@ export const keysMachine = setup({
     store: ({ context }) => Effect.runSync(storeKeys(context.keys))
   },
   guards: {
-    fixed: ({ event }) => event.type === 'KEY' && FIXED.test(event.code)
+    fixed: ({ event }) => event.type === 'KEY' && fixed(event.code)
   }
 }).createMachine({
   id: 'keys',
@@ -156,10 +158,7 @@ export const keysMachine = setup({
           actions: assign({ action: ({ event }) => event.action })
         },
         RESET: {
-          actions: [
-            assign({ keys: () => structuredClone(DEFAULT_KEYS) }),
-            'store'
-          ]
+          actions: [assign({ keys: DEFAULT_KEYS }), 'store']
         }
       }
     },
