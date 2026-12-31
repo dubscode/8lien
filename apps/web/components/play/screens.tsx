@@ -1,8 +1,10 @@
 'use client';
 
 import {
+  ACTIONS,
   AMMO_NAMES,
   ARMOR,
+  Action,
   AmmoId,
   CAST,
   CharacterId,
@@ -12,7 +14,10 @@ import {
   PACK_SLOTS,
   Session,
   WEAPONS,
-  flowMachine
+  actionFor,
+  flowMachine,
+  keyNames,
+  keysMachine
 } from '@8lien/game';
 import { KeyboardEvent, ReactNode, useEffect, useRef } from 'react';
 import { gameArt, useHud } from './hud';
@@ -24,6 +29,8 @@ import { SnapshotFrom } from 'xstate';
 
 type Flow = SnapshotFrom<typeof flowMachine>;
 type Send = (event: Parameters<Flow['can']>[0]) => void;
+type KeyState = SnapshotFrom<typeof keysMachine>;
+type SendKeys = (event: Parameters<KeyState['can']>[0]) => void;
 
 const CHARACTERS = Object.keys(CAST) as CharacterId[];
 
@@ -95,9 +102,66 @@ function time(seconds: number) {
   return `${minutes}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
 }
 
-function Pack({ session, send }: { session: Session; send: Send }) {
+// The player's keys. Choosing one waits for the next key press and gives the action that key.
+function Keys({
+  keyState,
+  sendKeys
+}: {
+  keyState: KeyState;
+  sendKeys: SendKeys;
+}) {
+  const { keys, action: waiting } = keyState.context;
+  return (
+    <section
+      aria-label='Keys'
+      className='flex flex-col gap-2 pointer-coarse:hidden'
+    >
+      <h3 className='text-[10px] text-white/70'>Keys</h3>
+      <p aria-live='polite' className='text-[9px] leading-5 text-white/80'>
+        {waiting
+          ? `Press the new key for ${ACTIONS[waiting]}. Esc keeps the old one.`
+          : 'Choose a control to give it another key. Esc pauses, 1 to 5 pick a weapon, the mouse turns and fires.'}
+      </p>
+      <div className='grid gap-2 sm:grid-cols-2'>
+        {(Object.keys(ACTIONS) as Action[]).map((action) => (
+          <button
+            key={action}
+            type='button'
+            onClick={() => sendKeys({ type: 'REBIND', action })}
+            className={`${buttonClass} flex items-center justify-between gap-3 py-2 ${action === waiting ? 'border-teal-300 bg-teal-300/15' : ''}`}
+          >
+            <span>{ACTIONS[action]}</span>
+            <span className='text-right text-[9px] text-teal-300'>
+              {action === waiting ? 'Press a key' : keyNames(keys, action)}
+            </span>
+          </button>
+        ))}
+      </div>
+      <button
+        type='button'
+        className={buttonClass}
+        onClick={() => sendKeys({ type: 'RESET' })}
+      >
+        Reset the keys
+      </button>
+    </section>
+  );
+}
+
+function Pack({
+  session,
+  send,
+  keyState,
+  sendKeys
+}: {
+  session: Session;
+  send: Send;
+  keyState: KeyState;
+  sendKeys: SendKeys;
+}) {
   const hud = useHud(session);
   if (!hud) return null;
+  const { keys } = keyState.context;
   const art = gameArt();
   const carried = hud.pack.filter((item) => !item.startsWith('key-')).length;
 
@@ -105,15 +169,17 @@ function Pack({ session, send }: { session: Session; send: Send }) {
     const slot = /^Digit[1-5]$/.test(code) ? Number(code.slice(5)) : 0;
     const weapon = hud.weapons.find((id) => WEAPONS[id].slot === slot);
     if (weapon) session.pickWeapon(weapon);
-    else if (code === 'KeyH') session.quickUse('medkit');
-    else if (code === 'KeyG') session.quickUse('stim');
+    else {
+      const action = actionFor(keys, code);
+      if (action === 'medkit' || action === 'stim') session.quickUse(action);
+    }
   };
 
   return (
     <Panel title='Pack' wide onKey={onKey}>
       <p className='border-2 border-white/20 p-2 text-[9px] leading-5 text-white/80 pointer-coarse:hidden'>
-        Arrow keys move. Enter chooses. 1 to 5 take a weapon in hand. I or Esc
-        goes back.
+        Arrow keys move. Enter chooses. 1 to 5 take a weapon in hand.{' '}
+        {keyNames(keys, 'pack')} or Esc goes back. Your keys are at the bottom.
       </p>
       <section aria-label='Weapons' className='flex flex-col gap-2'>
         <h3 className='text-[10px] text-white/70'>Weapons</h3>
@@ -218,6 +284,8 @@ function Pack({ session, send }: { session: Session; send: Send }) {
         {hud.message && <Copy>{hud.message}</Copy>}
       </section>
 
+      <Keys keyState={keyState} sendKeys={sendKeys} />
+
       <button
         type='button'
         className={buttonClass}
@@ -303,14 +371,19 @@ export function Screens({
   state,
   send,
   session,
-  playerName
+  playerName,
+  keyState,
+  sendKeys
 }: {
   state: Flow;
   send: Send;
   session: Session | null;
   playerName: string;
+  keyState: KeyState;
+  sendKeys: SendKeys;
 }) {
   const { context } = state;
+  const { keys } = keyState.context;
   const level = LEVELS[context.level];
   const action = (label: string, event: Parameters<Send>[0]) => (
     <button type='button' className={buttonClass} onClick={() => send(event)}>
@@ -384,10 +457,11 @@ export function Screens({
     return (
       <Panel title='Paused'>
         <Copy>
-          Move: W A S D. Turn: mouse or arrow keys. Fire: click, F or Ctrl.
-          Jump: Space. Crouch: hold C or Shift. Weapons: 1 to 5, Q or the mouse
-          wheel for the next one. Medkit: H. Stim: G. Save at a terminal: E.
-          Pack: I. Map: M.
+          Turn with the mouse and click to fire. 1 to 5 or the mouse wheel pick
+          a weapon. Jump: {keyNames(keys, 'jump')}. Crouch: hold{' '}
+          {keyNames(keys, 'crouch')}. Jump onto crates and low ledges. Every
+          other key is listed in the pack ({keyNames(keys, 'pack')}), and you
+          can change it there.
         </Copy>
         {action('Back to the game', { type: 'RESUME' })}
         {action('Quit to the title', { type: 'QUIT' })}
@@ -396,7 +470,14 @@ export function Screens({
   }
 
   if (session && state.matches({ screen: { playing: 'pack' } })) {
-    return <Pack session={session} send={send} />;
+    return (
+      <Pack
+        session={session}
+        send={send}
+        keyState={keyState}
+        sendKeys={sendKeys}
+      />
+    );
   }
 
   if (session && state.matches({ screen: { playing: 'map' } })) {

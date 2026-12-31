@@ -45,7 +45,16 @@ import {
   nextShot,
   nextStance
 } from './machines';
-import { DoorSpawn, Level, STEP, Spawn, isWall, parseLevel } from './level';
+import {
+  CEILING,
+  CRATE,
+  DoorSpawn,
+  Level,
+  STEP,
+  Spawn,
+  isWall,
+  parseLevel
+} from './level';
 import { PackItem, PlayerSave, SaveGame } from './save';
 
 import { LEVELS } from './levels';
@@ -178,7 +187,8 @@ export interface World {
   projectiles: Projectile[];
   pools: Pool[];
   doors: Map<number, Door>;
-  crates: Set<number>;
+  // How far each crate and terminal stands above its floor cell.
+  blocks: Map<number, number>;
   pickups: Spawn<ItemId>[];
   killed: number[];
   taken: number[];
@@ -248,7 +258,7 @@ export const createWorld = Effect.fn('createWorld')(function* (
       ammo: { ...from.ammo },
       armor: from.armor && { ...from.armor },
       pack: [...from.pack],
-      y: level.floor[cell(level, from.x, from.z)],
+      y: 0,
       body: newBody(),
       arm: newArm(),
       stance: newStance(),
@@ -271,12 +281,15 @@ export const createWorld = Effect.fn('createWorld')(function* (
         }
       ])
     ),
-    // Terminals stand on the floor like crates, so both block the way.
-    crates: new Set(
-      [...level.crates, ...level.terminals].map((thing) =>
-        cell(level, thing.x, thing.z)
+    // A crate is low enough to jump onto. A terminal is not.
+    blocks: new Map([
+      ...level.crates.map(
+        (crate) => [cell(level, crate.x, crate.z), CRATE] as const
+      ),
+      ...level.terminals.map(
+        (terminal) => [cell(level, terminal.x, terminal.z), CEILING] as const
       )
-    ),
+    ]),
     pickups: level.pickups.filter((spawn) => !taken.includes(spawn.id)),
     killed,
     taken,
@@ -291,6 +304,7 @@ export const createWorld = Effect.fn('createWorld')(function* (
     spawned: 0,
     outcome: newOutcome()
   };
+  world.player.y = ground(world, from.x, from.z);
   if (!save) {
     // Arrive facing the longest clear view, not a wall.
     const views = [0, 1, 2, 3].map((turn) => (turn * Math.PI) / 2);
@@ -390,26 +404,44 @@ function doorShut(world: World, id: number) {
   return door !== undefined && door.open < 0.9;
 }
 
-function solidCell(world: World, x: number, z: number) {
-  if (isWall(world.level, x, z)) return true;
+const shut = (world: World, x: number, z: number) =>
+  isWall(world.level, x, z) || doorShut(world, cell(world.level, x, z));
+
+// The height to stand at in a cell: its floor, or the top of what stands on it.
+function ground(world: World, x: number, z: number) {
   const id = cell(world.level, x, z);
-  return world.crates.has(id) || doorShut(world, id);
+  return world.level.floor[id] + (world.blocks.get(id) ?? 0);
 }
 
-function blocked(world: World, x: number, z: number, y: number, r: number) {
-  for (const [dx, dz] of [
+// Shots and sight stop at walls, shut doors, crates and terminals, but not at the crate the player stands on.
+function solidCell(world: World, x: number, z: number) {
+  if (shut(world, x, z)) return true;
+  const id = cell(world.level, x, z);
+  return (
+    world.blocks.has(id) &&
+    id !== cell(world.level, world.player.x, world.player.z)
+  );
+}
+
+const corners = (r: number) =>
+  [
     [-r, -r],
     [r, -r],
     [-r, r],
     [r, r]
-  ]) {
-    if (solidCell(world, x + dx, z + dz)) return true;
-    if (world.level.floor[cell(world.level, x + dx, z + dz)] - y > STEP) {
-      return true;
-    }
-  }
-  return false;
+  ] as const;
+
+// Whether a body with its feet at `feet` cannot stand at this spot.
+function blocked(world: World, x: number, z: number, feet: number, r: number) {
+  return corners(r).some(
+    ([dx, dz]) =>
+      shut(world, x + dx, z + dz) || ground(world, x + dx, z + dz) - feet > STEP
+  );
 }
+
+// A body stands on the highest ground it overlaps, so it cannot sink beside a ledge and get wedged.
+const footing = (world: World, x: number, z: number, r: number) =>
+  Math.max(...corners(r).map(([dx, dz]) => ground(world, x + dx, z + dz)));
 
 const move = (
   world: World,
@@ -417,24 +449,22 @@ const move = (
   dx: number,
   dz: number,
   radius: number,
-  dt: number
+  dt: number,
+  // How high the feet are above the ground, for a body in a jump.
+  air = 0
 ) =>
   Effect.sync(() => {
-    if (!blocked(world, body.x + dx, body.z, body.y, radius)) body.x += dx;
-    if (!blocked(world, body.x, body.z + dz, body.y, radius)) body.z += dz;
+    const feet = body.y + air;
+    if (!blocked(world, body.x + dx, body.z, feet, radius)) body.x += dx;
+    if (!blocked(world, body.x, body.z + dz, feet, radius)) body.z += dz;
 
-    // A body stands on the highest floor it overlaps, so it cannot sink beside a ledge and get wedged.
-    const ground = Math.max(
-      ...[-radius, radius].flatMap((dx) =>
-        [-radius, radius].map(
-          (dz) => world.level.floor[cell(world.level, body.x + dx, body.z + dz)]
-        )
-      )
-    );
+    const under = footing(world, body.x, body.z, radius);
     body.y =
-      ground > body.y
-        ? Math.min(ground, body.y + 5 * dt)
-        : Math.max(ground, body.y - 9 * dt);
+      air > 0
+        ? under
+        : under > body.y
+          ? Math.min(under, body.y + 5 * dt)
+          : Math.max(under, body.y - 9 * dt);
   });
 
 // Distance along a ray to the first wall, crate or shut door, capped at `max`.
@@ -519,7 +549,7 @@ const chart = (world: World) =>
       const id = queue[head];
       for (const next of [id - 1, id + 1, id - level.width, id + level.width]) {
         if (next < 0 || next >= flow.length || flow[next] >= 0) continue;
-        if (level.walls[next] || world.crates.has(next)) continue;
+        if (level.walls[next] || world.blocks.has(next)) continue;
         if (world.doors.get(next)?.state.value === 'locked') continue;
         if (Math.abs(level.floor[next] - level.floor[id]) > STEP) continue;
         flow[next] = flow[id] + 1;
@@ -986,13 +1016,9 @@ export const step = Effect.fnUntraced(function* (input: Input, dt: number) {
   world.messageTime = Math.max(0, world.messageTime - dt);
   player.body = nextBody(player.body, { type: 'TICK', dt });
   player.arm = nextArm(player.arm, { type: 'TICK', dt });
-  player.stance = nextStance(player.stance, {
-    dt,
-    jump: input.jump,
-    crouch: input.crouch
-  });
-
   player.yaw += input.turn;
+  const from = player.y;
+  const { air } = player.stance.context;
   const length = Math.hypot(input.forward, input.strafe);
   if (length > 0) {
     const speed =
@@ -1009,12 +1035,20 @@ export const step = Effect.fnUntraced(function* (input: Input, dt: number) {
       (sin * input.forward + cos * input.strafe) * speed,
       (-cos * input.forward + sin * input.strafe) * speed,
       PLAYER_RADIUS,
-      dt
+      dt,
+      air
     );
     player.walked += length * speed;
   } else {
-    yield* move(world, player, 0, 0, PLAYER_RADIUS, dt);
+    yield* move(world, player, 0, 0, PLAYER_RADIUS, dt, air);
   }
+  // In a jump the feet keep their height, so ground that rises underfoot shortens the fall.
+  player.stance = nextStance(player.stance, {
+    dt,
+    jump: input.jump,
+    crouch: input.crouch,
+    lift: air > 0 ? player.y - from : 0
+  });
 
   if (input.slot !== null) {
     const wanted = player.weapons.find((id) => WEAPONS[id].slot === input.slot);

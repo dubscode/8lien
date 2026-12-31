@@ -2,12 +2,15 @@
 
 import {
   ARMOR,
+  Bindings,
   CAST,
   ITEM_NAMES,
   Session,
   WEAPONS,
   WeaponId,
-  interfaceArt
+  interfaceArt,
+  keyName,
+  keyNames
 } from '@8lien/game';
 import { portraits } from '@/lib/portraits';
 
@@ -60,10 +63,7 @@ const WEAPON_SLOTS = (Object.keys(WEAPONS) as WeaponId[]).sort(
   (a, b) => WEAPONS[a].slot - WEAPONS[b].slot
 );
 
-const QUICK = [
-  { item: 'medkit', key: 'H' },
-  { item: 'stim', key: 'G' }
-] as const;
+const QUICK = ['medkit', 'stim'] as const;
 
 const slotClass =
   'pointer-events-auto relative flex size-11 items-center justify-center border-2 bg-black/70 sm:size-12';
@@ -72,7 +72,15 @@ const keyClass = 'absolute top-0.5 left-1 text-[8px] text-white/70';
 
 const countClass = 'absolute right-1 bottom-0.5 text-[8px] tabular-nums';
 
-export function Hud({ session, notice }: { session: Session; notice: string }) {
+export function Hud({
+  session,
+  bindings,
+  notice
+}: {
+  session: Session;
+  bindings: Bindings;
+  notice: string;
+}) {
   const hud = useHud(session);
   if (!hud) return null;
   const art = gameArt();
@@ -111,7 +119,8 @@ export function Hud({ session, notice }: { session: Session; notice: string }) {
       </div>
 
       <p className='absolute top-3 right-3 bg-black/60 px-2 py-1.5 text-[9px] leading-4 text-white/80 max-sm:hidden pointer-coarse:hidden'>
-        I Pack &nbsp; M Map &nbsp; Esc Pause
+        {keyNames(bindings, 'pack')} Pack &nbsp; {keyNames(bindings, 'map')} Map
+        &nbsp; Esc Pause
       </p>
 
       {hud.boss && (
@@ -231,7 +240,8 @@ export function Hud({ session, notice }: { session: Session; notice: string }) {
           )}
         </div>
         <div role='group' aria-label='Quick use' className='flex gap-1'>
-          {QUICK.map(({ item, key }) => {
+          {QUICK.map((item) => {
+            const key = keyNames(bindings, item);
             const count = hud.pack.filter((held) => held === item).length;
             return (
               <button
@@ -242,7 +252,9 @@ export function Hud({ session, notice }: { session: Session; notice: string }) {
                 onClick={() => session.quickUse(item)}
                 className={`${slotClass} ${count > 0 ? 'border-white/40' : 'border-white/15'}`}
               >
-                <span className={keyClass}>{key}</span>
+                <span className={keyClass}>
+                  {bindings[item][0] ? keyName(bindings[item][0]) : ''}
+                </span>
                 <Image
                   src={art.items[item]}
                   alt=''

@@ -28,6 +28,7 @@ import {
   toSave,
   useItem
 } from './world';
+import { Bindings, DEFAULT_KEYS, actionFor } from './keys';
 import { PackItem, PlayerSave, SaveGame } from './save';
 
 import { Renderer } from './renderer';
@@ -61,22 +62,6 @@ export interface MapView {
   player: { x: number; z: number; yaw: number };
   exit: { x: number; z: number };
 }
-
-const KEYS: Record<string, keyof typeof HELD> = {
-  KeyW: 'forward',
-  ArrowUp: 'forward',
-  KeyS: 'back',
-  ArrowDown: 'back',
-  KeyA: 'left',
-  KeyD: 'right',
-  ArrowLeft: 'turnLeft',
-  ArrowRight: 'turnRight',
-  Space: 'jump',
-  KeyC: 'crouch',
-  ShiftLeft: 'crouch',
-  KeyF: 'fire',
-  ControlLeft: 'fire'
-};
 
 const HELD = {
   forward: false,
@@ -154,6 +139,7 @@ export class Session {
   private readonly held = { ...HELD };
   private readonly listeners = new Set<() => void>();
   private readonly stop = new AbortController();
+  private keys: Bindings = DEFAULT_KEYS;
   private world: World | null = null;
   private last = 0;
   private turn = 0;
@@ -255,21 +241,26 @@ export class Session {
 
   private key(event: KeyboardEvent, down: boolean) {
     if (!this.running) return;
-    const control = KEYS[event.code];
-    if (control) {
-      this.held[control] = down;
+    const action = actionFor(this.keys, event.code);
+    if (action && action in this.held) {
+      this.held[action as keyof typeof HELD] = down;
       event.preventDefault();
-    } else if (down && event.code === 'KeyE') {
+    } else if (!down) {
+      return;
+    } else if (action === 'use') {
       this.use = true;
-    } else if (down && /^Digit[1-5]$/.test(event.code)) {
-      this.slot = Number(event.code.slice(5));
-    } else if (down && event.code === 'KeyQ') {
+    } else if (action === 'next') {
       this.cycle = 1;
-    } else if (down && event.code === 'KeyH') {
-      this.quickUse('medkit');
-    } else if (down && event.code === 'KeyG') {
-      this.quickUse('stim');
+    } else if (action === 'medkit' || action === 'stim') {
+      this.quickUse(action);
+    } else if (/^Digit[1-5]$/.test(event.code)) {
+      this.slot = Number(event.code.slice(5));
     }
+  }
+
+  // The keys the player chose; the pack and map keys are read by the page, not here.
+  setKeys(keys: Bindings) {
+    this.keys = keys;
   }
 
   start(index: number, carried: PlayerSave, save: SaveGame | null) {

@@ -60,6 +60,7 @@ export interface Level {
 
 export const CEILING = 3.5;
 export const STEP = 0.3;
+export const CRATE = 0.8;
 
 const WALLS: Record<string, WallKind> = { '#': 1, '%': 2, '=': 3 };
 
