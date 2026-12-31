@@ -308,6 +308,10 @@ export class Session {
     this.keys = keys;
   }
 
+  setFlicker(flicker: boolean) {
+    this.renderer.flicker = flicker;
+  }
+
   start(index: number, carried: PlayerSave, save: SaveGame | null) {
     this.world = Effect.runSync(createWorld(index, carried, save));
     Effect.runSync(this.sounds.ambience(this.world.level.def.theme));

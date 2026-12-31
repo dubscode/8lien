@@ -23,7 +23,7 @@ export function Play({ playerName }: { playerName: string }) {
   const [state, send] = useMachine(accountFlow);
   const { session } = state.context;
   const [keyState, sendKeys] = useMachine(keysMachine);
-  const { keys } = keyState.context;
+  const { keys, flicker } = keyState.context;
 
   const mount = useCallback(
     (canvas: HTMLCanvasElement) => {
@@ -68,6 +68,9 @@ export function Play({ playerName }: { playerName: string }) {
   useEffect(() => {
     session?.setKeys(keys);
   }, [session, keys]);
+  useEffect(() => {
+    session?.setFlicker(flicker);
+  }, [session, flicker]);
 
   // What was bought at the workbench is saved when the player leaves it.
   useEffect(() => {

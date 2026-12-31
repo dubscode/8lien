@@ -119,6 +119,35 @@ function time(seconds: number) {
   return `${minutes}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
 }
 
+// Flickering lamps and muzzle flashes, for players whom flashing light can harm.
+function Lights({
+  keyState,
+  sendKeys
+}: {
+  keyState: KeyState;
+  sendKeys: SendKeys;
+}) {
+  const { flicker } = keyState.context;
+  return (
+    <button
+      type='button'
+      role='switch'
+      aria-checked={flicker}
+      className={`${buttonClass} flex items-center justify-between gap-3`}
+      onClick={() => sendKeys({ type: 'FLICKER' })}
+    >
+      <span className='flex flex-col gap-1'>
+        Flickering lights
+        <span className={noteClass}>
+          Faulty lamps, alarm pulses and muzzle flashes. Turn off if flashing
+          light is a risk for you.
+        </span>
+      </span>
+      <span className='text-teal-300'>{flicker ? 'On' : 'Off'}</span>
+    </button>
+  );
+}
+
 // The player's keys. Choosing one waits for the next key press and gives the action that key.
 function Keys({
   keyState,
@@ -507,6 +536,7 @@ function Pack({
 
       <Finds hud={hud} session={session} />
 
+      <Lights keyState={keyState} sendKeys={sendKeys} />
       <Keys keyState={keyState} sendKeys={sendKeys} />
 
       <button
@@ -651,6 +681,7 @@ export function Screens({
           action(`Continue: ${LEVELS[context.saved.level].name}`, {
             type: 'CONTINUE'
           })}
+        <Lights keyState={keyState} sendKeys={sendKeys} />
         <Copy>How hard a new game is:</Copy>
         <div
           role='group'

@@ -668,6 +668,9 @@ export class Renderer {
     return bar;
   }
 
+  // Off holds every light steady and drops the muzzle flash, for players whom flashing light can harm.
+  flicker = true;
+
   draw(world: World) {
     const { player } = world;
     const dt = Math.max(0, Math.min(0.05, world.seconds - this.seconds));
@@ -696,19 +699,21 @@ export class Renderer {
     );
     this.muzzle.position.copy(this.camera.position);
     this.muzzle.color.set(MUZZLE[player.weapon]);
-    this.muzzle.intensity = kick > 0 ? 4 : 0;
+    this.muzzle.intensity = this.flicker && kick > 0 ? 4 : 0;
 
     for (const { light, alarm, faulty, phase } of this.lamps) {
       const time = world.seconds + phase;
       // Alarm lights pulse. One lamp in three has a bad tube.
-      light.intensity = alarm
-        ? 2 + 9 * Math.abs(Math.sin(time * 2.2))
-        : faulty && Math.sin(time * 13) * Math.sin(time * 7.3) > 0.55
-          ? 3
-          : 8;
+      light.intensity = !this.flicker
+        ? 8
+        : alarm
+          ? 2 + 9 * Math.abs(Math.sin(time * 2.2))
+          : faulty && Math.sin(time * 13) * Math.sin(time * 7.3) > 0.55
+            ? 3
+            : 8;
     }
     this.glow?.material.color.setScalar(
-      Math.sin(world.seconds * 9) > 0.92 ? 0.45 : 1
+      this.flicker && Math.sin(world.seconds * 9) > 0.92 ? 0.45 : 1
     );
 
     const index =
